@@ -7,7 +7,7 @@ python comment_page.py close FILES 3 5 page:7 --reply "..."          prints the 
 
 FILES are the saved documents of the collections "marks" and "closed" (JSON, JSON lines, or folders of such files; for close, separated by a comma).
 comment_page.html must lie next to this program. The PDF of every version is kept in versions/, so that marks made on an earlier
-version can still be drawn. Needs Pillow and the poppler tools pdftotext and pdftoppm (Linux: apt-get install poppler-utils)."""
+version can still be drawn. Needs Pillow and the poppler tools pdftotext, pdftoppm and pdfinfo (Linux: apt-get install poppler-utils)."""
 import argparse, base64, hashlib, html, json, re, shutil, subprocess, sys, tempfile, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,13 +28,21 @@ def run(*args):
     except FileNotFoundError: sys.exit(f"{args[0]} is missing: install the poppler tools (Linux: apt-get install poppler-utils)")
 
 
+def turned(pdf):
+    """The numbers of the pages that are shown on their side, such as those of pdflscape. pdftotext gives the size of a page before
+    it is turned, but the places of its words after that."""
+    out = run(tool("pdfinfo"), "-f", "1", "-l", "99999", str(pdf)).decode("utf-8", "replace")
+    return {int(n) for n, turn in re.findall(r"^Page\s+(\d+) rot:\s+(-?\d+)", out, re.M) if int(turn) % 180}
+
+
 class Version:
     """One state of a PDF: its pages, their sizes, their words, and a fingerprint of the text of every page."""
     def __init__(self, pdf):
         self.pdf, self.pages, self.words = pdf, [], []
-        text = run(tool("pdftotext"), "-bbox", "-enc", "UTF-8", str(pdf), "-").decode("utf-8", "replace")
+        text = run(tool("pdftotext"), "-bbox", "-enc", "UTF-8", str(pdf), "-").decode("utf-8", "replace"); side = turned(pdf)
         for m in re.finditer(r'<page width="([\d.]+)" height="([\d.]+)">(.*?)</page>', text, re.S):
             w, h = float(m[1]), float(m[2])
+            if len(self.pages) + 1 in side: w, h = h, w
             words = [(float(a) / w, float(b) / h, float(c) / w, float(d) / h, html.unescape(t)) for a, b, c, d, t in
                      re.findall(r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">(.*?)</word>', m[3])]
             key = "|".join("%.3f %.3f %s" % (q[0], q[1], q[4]) for q in words if 0.065 < q[1] < 0.93)      # without the page number

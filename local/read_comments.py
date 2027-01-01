@@ -28,6 +28,7 @@ if a.what[:1] == ["done"]:
 
 def words(v, page, box):
     """The words of the page that touch the box, in reading order."""
+    if not v: return "(the PDF of this version is not here)"
     x0, y0, x1, y1 = box
     return " ".join(w[4] for w in v.words[page - 1] if w[0] < x1 and w[2] > x0 and w[1] < y1 and w[3] > y0)
 
@@ -55,14 +56,18 @@ for note, q in store.notes.items():
     except FileNotFoundError: now = None
     for vid, page in sorted({(m["version"], m["page"]) for m in marks}, key=lambda t: (t[1], t[0])):
         here = sorted((m for m in marks if (m["version"], m["page"]) == (vid, page)), key=lambda m: m["created"])
-        v = store.version(note, vid); hashes = [p["hash"] for p in now.pages] if now else []
+        hashes = [p["hash"] for p in now.pages] if now else []; name = f"{note}_p{page:02d}_{vid[:4]}.png"
+        try: v = store.version(note, vid)
+        except KeyError: v = None                          # comments/versions is left out of git, so the copy may be missing
         same = "" if now and vid == now.id else (f"; earlier version, now page {hashes.index(here[0]['hash']) + 1}" if here[0]["hash"] in hashes else "; EARLIER VERSION, the page has changed since")
         print(f"\n== {q['title']} [{note}], page {page}{same}")
-        im = Image.open(store.image(note, vid, page)).convert("RGB"); W, H = im.size
+        if not v and here[0]["hash"] in hashes: v, vid, page = now, now.id, hashes.index(here[0]["hash"]) + 1     # the same text, so the marks fit there
+        if not v: print("  (the PDF of this version is not here, so there is no picture)")
+        im = Image.open(store.image(note, vid, page)).convert("RGB") if v else Image.new("RGB", (1, 1)); W, H = im.size
         ys = [y for m in here if m["type"] != "text" for _, y in m["points"]]; gap = round(.018 * W); above = 0
         for side in ("above", "below"):                    # a line that runs on to the next page is shown on both
             other = page - 1 if side == "above" else page + 1
-            if not ys or not 1 <= other <= len(v.pages) or (min(ys) > -.02 if side == "above" else max(ys) < 1.02): continue
+            if not v or not ys or not 1 <= other <= len(v.pages) or (min(ys) > -.02 if side == "above" else max(ys) < 1.02): continue
             both = Image.new("RGB", (W, im.height + gap + H), (190, 198, 206)); more = Image.open(store.image(note, vid, other)).convert("RGB")
             both.paste(more, (0, 0 if side == "above" else im.height + gap)); both.paste(im, (0, H + gap if side == "above" else 0)); im = both
             if side == "above": above = H + gap
@@ -88,7 +93,8 @@ for note, q in store.notes.items():
             top = .014 if g[0]["type"] == "pen" and y1 - y0 < .015 else 0     # a flat line underlines the words above it
             under = words(v, page, (x0, y0 - top, x1, y1)); under = under if len(under) < 700 else under[:700] + " ..."
             print(f"  {kind} ({len(g)} strokes), made {when(g[0])}, x {x0:.2f} to {x1:.2f}, y {y0:.2f} to {y1:.2f}, ids {' '.join(m['id'] for m in g)}\n     words {'above' if top else 'inside'}: {under}")
-        pic = out / f"{note}_p{page:02d}_{vid[:4]}.png"; Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB").save(pic); print("  picture:", pic)
+        if not v: continue
+        pic = out / name; Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB").save(pic); print("  picture:", pic)
 if len(order) > 1:
     print("\nIn the order in which they were made:")
     for k, (t, text) in enumerate(sorted(order), 1): print(f"  {k}. {when({'created': t})}  {text}")

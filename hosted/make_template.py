@@ -11,6 +11,16 @@ def sub(old, new, count=1):
 
 sub('<title>Comment page</title>\n<link rel="icon" href="data:,">',
     '<title>Comment page</title>\n<meta name="claude:search" content="A page for commenting on a PDF. It shows the pages of a document one under the other, with tools at the top to draw with a pen, highlight, write numbered comments and erase. The marks are saved by themselves, and a list at the side shows open and finished ones. Also known as PDF annotation or markup page.">')
+# a published page has no server that could read a new PDF
+def cut(start, end):
+    global t
+    assert t.count(start) == 1 and t.count(end) == 1, start
+    t = t[:t.index(start)] + t[t.index(end):]
+cut('  <button id="add"', '  <div class="group" role="group" aria-label="Tools">')
+cut('  <div id="drop"', '  <div id="colors" class="float"')
+cut('#drop{', 'details{margin-top:14px}')
+cut('/* ---------- adding a PDF ---------- */', '/* ---------- controls ---------- */')
+
 sub('<script>\n"use strict";', '<script id="data" type="application/json">__DATA__</script>\n<script>\n"use strict";')
 
 store = r'''
@@ -33,7 +43,8 @@ async function act(q) {
   m.note = q.note; for (const k of ["status", "reply", "closed"]) delete m[k];
   if (old && state(old).status === "done") m.reopened = Date.now(); else if (old && old.reopened) m.reopened = old.reopened;
   if (m.type === "text") { m.text = m.text.slice(0, 20000);
-    m.n = old ? old.n : 1 + Math.max(0, +memo.get("last-" + q.note) || 0, ...[...stored.values()].filter(p => p.type === "text" && p.note === q.note).map(p => p.n)); memo.set("last-" + q.note, Math.max(m.n, +memo.get("last-" + q.note) || 0)); }
+    const taken = n => [...stored.values()].some(p => p.type === "text" && p.note === q.note && p.n === n);
+    m.n = old ? old.n : Number.isInteger(m.n) && m.n > 0 && !taken(m.n) ? m.n : 1 + Math.max(0, +memo.get("last-" + q.note) || 0, ...[...stored.values()].filter(p => p.type === "text" && p.note === q.note).map(p => p.n)); memo.set("last-" + q.note, Math.max(m.n, +memo.get("last-" + q.note) || 0)); }
   else while (m.points.length > 8000) m.points = m.points.filter((_, i) => i % 2 === 0 || i === m.points.length - 1);   // a document may hold 256 KB
   stored.set(m.id, m); const rev = ++revision;
   try { await db.doc("marks/" + m.id).set(m); } catch (e) { if (old) stored.set(m.id, old); else stored.delete(m.id); throw e; }
@@ -77,7 +88,7 @@ sub('try { localStorage.setItem("note", id); } catch {}', 'memo.set("note", id);
 sub('try { last = localStorage.getItem("note"); } catch {}', 'last = memo.get("note");')
 sub('try { c = localStorage.getItem("color-" + t); } catch {}', 'c = memo.get("color-" + t);')
 sub('try { localStorage.setItem("color-" + t, name); } catch {}', 'memo.set("color-" + t, name);')
-sub('if ($("#status").classList.contains("bad")) say("");', 'if (trouble) return say(trouble, true);\n    if ($("#status").classList.contains("bad")) say("");')
+sub('if ($("#status").classList.contains("bad") &&', 'if (trouble) return say(trouble, true);\n    if ($("#status").classList.contains("bad") &&')
 sub('catch { say("The comment page is not running", true); }', 'catch { say("Your marks cannot be reached at the moment", true); }')
 sub('img.src = `/page/${note}/${info.version}/${k + 1}.png`;', 'img.src = p.src;')
 sub('img.onerror = () => setTimeout(() => { if (img.isConnected) img.src = img.src.split("?")[0] + "?again=" + Date.now(); }, 2500);', 'img.onerror = () => setTimeout(() => { if (img.isConnected && !p.src.startsWith("data:")) img.src = p.src + "?again=" + Date.now(); }, 2500);')

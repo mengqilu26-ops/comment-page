@@ -3,7 +3,7 @@ Make a comment page for our paper, so that I can draw and write comments on the 
 **Open the page**
 
 1. Take the current PDF of the paper, or build it from the LaTeX source. If you can do neither, tell me what is missing.
-2. Put the two files in one folder and run `python comment_page.py build paper.pdf`. You can add more PDFs, for example `supplement.pdf=Supplement`. The program needs Pillow and the poppler tools (`pdftotext`, `pdftoppm`). Always use the same file names for the PDFs, and keep the folder `versions`.
+2. Put the two files in one folder and run `python comment_page.py build paper.pdf`. You can add more PDFs, for example `supplement.pdf=Supplement`. The program needs Pillow and the poppler tools (`pdftotext`, `pdftoppm`, `pdfinfo`). Always use the same file names for the PDFs, and keep the folder `versions`.
 3. Make a private artifact from the folder `site`: `index.html` together with the folder `pages`. Declare the capabilities `{"db": {}, "ui": {"claims": "all"}}`; without `db` my marks are not saved. If you can only use a single HTML file, build with `--single`. If you cannot declare `db`, stop and tell me.
 4. Check that you can read the collection `marks` of its database (it is empty at first), then give me the link. Do not share the page with anyone.
 

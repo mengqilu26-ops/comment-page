@@ -23,7 +23,7 @@ Take `local/` if you are not sure. `hosted/` needs the database of Claude artifa
 ## What it needs
 
 - Python 3.9 or newer with Pillow: `pip install pillow`
-- The poppler tools `pdftotext` and `pdftoppm`. Linux: `apt-get install poppler-utils`. macOS: `brew install poppler`. Windows: TeX Live has them and is found by itself in `C:/texlive`; otherwise install poppler and add it to the PATH. The `pdftotext` of Xpdf does not work.
+- The poppler tools `pdftotext`, `pdftoppm` and `pdfinfo`. Linux: `apt-get install poppler-utils`. macOS: `brew install poppler`. Windows: TeX Live has them and is found by itself in `C:/texlive`; otherwise install poppler and add it to the PATH. The `pdftotext` of Xpdf does not work.
 - An agent that can look at pictures; otherwise it can read only the typed comments.
 
 ## Set up the local version
@@ -41,7 +41,7 @@ python local/setup.py --project "my paper" --add "my paper/paper.pdf" "My paper"
 python local/server.py --project "my paper"
 ```
 
-Open the address that it prints. After you have drawn something, this lists the marks and draws them:
+Open the address that it prints. You can also leave out `--add` and drop a PDF on the page, or choose it with the folder button; a copy is then kept in `comment_page/pdfs/`. After you have drawn something, this lists the marks and draws them:
 
 ```
 python local/read_comments.py --project "my paper" --out marks
