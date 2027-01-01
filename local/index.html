@@ -59,10 +59,18 @@ button[aria-pressed=true]{background:var(--soft)!important;border-color:var(--ma
 .placing .sheet{cursor:copy}
 .pin{position:absolute;z-index:2;transform:translate(-50%,-50%);min-width:24px;height:24px;padding:0 6px;border:2px solid #fff;border-radius:12px;background:var(--mark);color:#fff;font-size:12px;font-weight:600;line-height:18px;box-shadow:0 1px 3px rgba(20,30,40,.45)}
 .drawing .pin{pointer-events:none}
+.pin.claude{background:var(--focus)}
+.pin.asks{box-shadow:0 0 0 3px #f59e0b}
+.noted{position:absolute;z-index:1;background:rgba(11,99,181,.14);border-bottom:2px solid rgba(11,99,181,.6);pointer-events:none;mix-blend-mode:multiply}
+.editor .head{display:block;margin:0 0 4px;font-weight:600;color:var(--mark)}
+.editor .head.claude,.where.claude{color:var(--focus)}
+.editor .said,.editor .reply{display:block;margin:0 0 6px;max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.asked{margin-top:4px;color:#a14a00;font-weight:600}
 .editor{position:absolute;z-index:3;width:270px;max-width:92%;padding:8px;background:#fff;border:1px solid var(--mark);border-radius:8px;box-shadow:0 6px 20px rgba(20,30,40,.25)}
 .editor textarea{display:block;width:100%;min-height:84px;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:6px}
 .editor div{display:flex;justify-content:space-between;margin-top:6px}
 .editor button,.item button{border:1px solid var(--line);border-radius:6px;background:#fff;padding:3px 10px}
+.editor .talk{min-height:54px}
 .editor .save{background:var(--mark);border-color:var(--mark);color:#fff}
 #list{width:270px;overflow:auto;background:#fff;border-left:1px solid var(--line);padding:10px 12px}
 #list[hidden]{display:none}
@@ -89,6 +97,21 @@ button[aria-pressed=true]{background:var(--soft)!important;border-color:var(--ma
 #send i{width:9px;height:9px;border-radius:50%;background:#a5afb8;flex:none}
 #send.on i{background:#16a34a}
 @media (max-width:820px){ #send span span{display:none}}
+.float.low{top:auto;bottom:12px;left:50%;transform:translateX(-50%);align-items:center;max-width:calc(100% - 12px);z-index:5}
+#which{white-space:nowrap;font-variant-numeric:tabular-nums}
+#was{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(420px,40vw)}
+#was:empty{display:none}
+.changed{position:absolute;z-index:1;background:rgba(22,163,74,.22);border-radius:2px;pointer-events:none;mix-blend-mode:multiply}
+.changed.gone{background:#dc2626}
+.changed.now{background:rgba(22,163,74,.42);box-shadow:0 0 0 2px rgba(22,163,74,.8)}
+.changed.gone.now{background:#dc2626;box-shadow:0 0 0 2px rgba(220,38,38,.5)}
+#ask{right:18px;flex-direction:column;width:290px;max-width:calc(100% - 12px)}
+#ask p{margin:0}
+#about{width:100%;min-height:58px;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:6px}
+#ask[hidden]{display:none}
+#send.held i,#review.held::after{background:#f59e0b}
+#review.held::after{content:"";width:9px;height:9px;border-radius:50%}
+@media (max-width:820px){ #status{bottom:64px}}
 details{margin-top:14px}
 summary{cursor:pointer;font-weight:600}
 @media (max-width:820px){
@@ -114,11 +137,14 @@ summary{cursor:pointer;font-weight:600}
   <span class="count"><input id="page" inputmode="numeric" aria-label="Page"> / <span id="pages"></span></span>
   <button id="back" title="Back to where you clicked the link (Alt+Left)" hidden>Back</button>
   <button id="seek" aria-label="Search" title="Search the text (Ctrl+F)" aria-expanded="false"><svg viewBox="0 0 20 20"><path d="M9 3a6 6 0 1 0 0 12A6 6 0 0 0 9 3zM13.500 13.500L18 18"/></svg></button>
+  <button id="review" aria-label="Ask for a review" title="Ask Claude to review this PDF" aria-expanded="false"><svg viewBox="0 0 20 20"><path d="M5 3h10v14H5zM7.500 7h5M7.500 10h5M7.500 13h2.500M15 12l3 3M18 12l-3 3" /></svg></button>
   <button id="send" disabled><i></i><span>Send<span> to Claude</span></span></button>
   <button id="toggle" aria-label="Marks" title="List of the marks" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M8 5h9M8 10h9M8 15h9M3.500 5h.01M3.500 10h.01M3.500 15h.01"/></svg><span id="open"></span></button>
 </header>
 <div id="main"><div id="desk" tabindex="-1"></div><span id="status" role="status"></span><aside id="list" aria-label="Marks" hidden></aside>
   <div id="drop" hidden>Drop the PDF here</div><input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+  <div id="changes" class="float low" role="group" aria-label="Changes" hidden><span id="which" aria-live="polite"></span><span id="was"></span><button id="earlier" title="Previous change" aria-label="Previous change">&#8593;</button><button id="later" title="Next change" aria-label="Next change">&#8595;</button><button id="seen" title="Hide these changes">Done</button></div>
+  <div id="ask" class="float" role="group" aria-label="Ask for a review" hidden><p id="asking"></p><textarea id="about" aria-label="What to look at" placeholder="What should Claude look at? (optional)"></textarea><button id="request"></button></div>
   <div id="colors" class="float" role="group" aria-label="Colors" hidden></div>
   <div id="search" class="float" role="search" hidden><input id="find" type="search" placeholder="Search" aria-label="Search the text" title="Enter: next, Shift+Enter: previous, Esc: close"><span id="found" aria-live="polite"></span><button id="prev" title="Previous (Shift+Enter)" aria-label="Previous match">&#8593;</button><button id="next" title="Next (Enter)" aria-label="Next match">&#8595;</button><button id="leave" title="Close (Esc)" aria-label="Close the search">&times;</button></div>
 </div>
@@ -174,7 +200,7 @@ async function load(id, spot) {
   const j = await r.json(), other = id !== note, fresh = other || !info || info.version !== j.version;
   if (other) { undo = []; trail = []; $("#back").hidden = true; }
   note = id; info = j; rev = j.rev; stale = false; marks = new Map(j.marks.map(m => [m.id, m]));
-  if (fresh) build(spot);
+  if (fresh) { build(spot); compare(); }
   draw();
   try { localStorage.setItem("note", id); } catch {}
 }
@@ -345,17 +371,25 @@ function line(points, ratio) {
   for (let i = 1; i < q.length - 1; i++) d += `Q${f(q[i][0])} ${f(q[i][1])} ${f((q[i][0] + q[i + 1][0]) / 2)} ${f((q[i][1] + q[i + 1][1]) / 2)}`;
   const e = q[q.length - 1]; return d + `L${f(e[0])} ${f(e[1])}`;
 }
+/* Claude can ask about a mark, and it can make comments of its own. */
+const last = m => m.talk && m.talk.length ? m.talk[m.talk.length - 1].who : m.by;
+const waits = m => m.status !== "done" && !m.verdict && last(m) === "claude";         // it is the user's turn
+const corner = m => m.type === "text" ? [m.x, m.y] : [Math.min(.98, Math.max(...m.points.map(p => p[0])) + .012), Math.max(.01, Math.min(...m.points.map(p => p[1])))];
+const title = m => m.by ? `Claude's comment ${m.n ?? ""}` : m.type === "text" ? `Comment ${m.n ?? ""}` : m.type === "pen" ? "Drawing" : "Highlight";
 const open = () => [...marks.values()].filter(m => m.status !== "done").sort((a, b) => a.created - b.created);
 function draw() {
   for (const s of sheets) { s.svg.replaceChildren(); s.pins.forEach(p => p.remove()); s.pins = []; }
   for (const m of open()) {
     const {k, old} = place(m), s = sheets[k]; if (!s) continue;
-    if (m.type === "text") {
-      const pin = el("button", "pin" + (old ? " old" : ""), m.n == null ? "•" : m.n); pin.dataset.id = m.id;
-      pin.style.left = 100 * m.x + "%"; pin.style.top = 100 * m.y + "%"; pin.title = m.text; pin.setAttribute("aria-label", "Comment " + (m.n ?? ""));
-      pin.onclick = e => { e.stopPropagation(); tool === "erase" ? erase([m.id]) : edit(m, s); };
+    const talk = m.by || (m.talk && m.talk.length);
+    if (m.type === "text" || talk) {
+      const ask = waits(m), pin = el("button", "pin" + (old ? " old" : "") + (m.by ? " claude" : "") + (ask && !m.by ? " asks" : ""), (m.type !== "text" ? "" : m.n == null ? "•" : m.n) + (m.verdict === "accepted" ? "✓" : ask && !m.by || m.type !== "text" ? "?" : "")), [x, y] = corner(m); pin.dataset.id = m.id;
+      pin.style.left = 100 * x + "%"; pin.style.top = 100 * y + "%"; pin.title = m.by || !talk ? m.text : m.talk[m.talk.length - 1].text; pin.setAttribute("aria-label", title(m).trim() + (ask && !m.by ? ", Claude asks" : ""));
+      pin.onclick = e => { e.stopPropagation(); tool === "erase" ? erase([m.id]) : talk ? discuss(m, s) : edit(m, s); };
       s.box.append(pin); s.pins.push(pin);
-    } else {
+      if (!old) for (const [x0, y0, x1, y1] of m.boxes || []) { const d = el("div", "noted"); d.style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`; s.box.append(d); s.pins.push(d); }
+    }
+    if (m.type !== "text") {
       const p = document.createElementNS(NS, "path"); p.setAttribute("class", m.type + (old ? " old" : "")); p.setAttribute("d", line(m.points, s.ratio)); p.style.stroke = shade(m); s.svg.append(p);
     }
   }
@@ -364,18 +398,20 @@ function draw() {
 function panel() {
   const live = open(), groups = [];
   const collect = all => { const out = [], ink = new Map();
-    for (const m of all) { if (m.type === "text") { out.push({m, k: place(m).k, y: m.y}); continue; }
+    for (const m of all) { if (m.type === "text" || m.talk) { out.push({m, k: place(m).k, y: corner(m)[1]}); continue; }
       const k = place(m).k, key = k + (m.reply || ""); if (!ink.has(key)) { const g = {k, y: Math.min(...m.points.map(p => p[1])), ink: [], reply: m.reply}; ink.set(key, g); out.push(g); } ink.get(key).ink.push(m); }
     return out.sort((a, b) => a.k - b.k || a.y - b.y); };
   const kind = ink => ink.every(m => m.type === "pen") ? "Drawing" : ink.every(m => m.type === "highlight") ? "Highlight" : "Drawing and highlight";
   const item = (g, done) => { const box = el("div", "item"), b = el("button", "go");
     const old = place(g.m || g.ink[0]).old && !done;
-    b.append(el("div", "where", (g.m ? `Comment ${g.m.n ?? ""}` : kind(g.ink)) + `, page ${g.k + 1}` + (old ? " (made on an earlier version)" : "")));
-    if (g.m) b.append(el("div", "said", g.m.text));
-    b.onclick = () => { go({k: g.k, part: Math.max(0, g.y - 0.15)}); };
+    b.append(el("div", "where" + (g.m && g.m.by ? " claude" : ""), (g.m ? title(g.m) : kind(g.ink)) + `, page ${g.k + 1}` + (old ? " (made on an earlier version)" : "")));
+    if (g.m && g.m.text) b.append(el("div", "said", g.m.text));
+    if (g.m) { for (const q of g.m.talk || []) b.append(el("div", "reply", (q.who === "claude" ? "Claude: " : "You: ") + q.text));
+      const turn = done ? (g.m.verdict === "dismissed" ? "Dismissed" : "") : g.m.verdict === "accepted" ? "Accepted, not done yet" : waits(g.m) ? (g.m.by ? "Accept or dismiss" : "Claude asks you") : ""; if (turn) b.append(el("div", "asked", turn)); }
+    b.onclick = () => { go({k: g.k, part: Math.max(0, g.y - 0.15)}); if (!done && g.m && (g.m.by || g.m.talk) && sheets[g.k]) discuss(g.m, sheets[g.k]); };
     box.append(b);
     if (done) { if (g.reply || (g.m && g.m.reply)) box.append(el("div", "reply", g.reply || g.m.reply));
-      const again = el("button", "again", "Open again"); again.onclick = () => { for (const m of g.m ? [g.m] : g.ink) { m.status = "open"; delete m.reply; delete m.closed; put(m); } draw(); }; box.append(again); }
+      const again = el("button", "again", "Open again"); again.onclick = () => { for (const m of g.m ? [g.m] : g.ink) { m.status = "open"; delete m.reply; delete m.closed; delete m.verdict; put(m); } draw(); }; box.append(again); }
     return box; };
   const now = collect(live), past = collect([...marks.values()].filter(m => m.status === "done"));
   list.replaceChildren(el("h2", "", "Marks"));
@@ -406,6 +442,29 @@ function edit(m, s) {
   ok.onclick = () => shut(); del.onclick = () => { clearTimeout(timer); editor = null; box.remove(); if (before !== null) m.text = before; erase([m.id]); };
   editor = () => { store(); clearTimeout(timer); editor = null; box.remove(); if (!area.value.trim() && marks.has(m.id)) erase([m.id]); draw(); };
   area.focus();
+}
+/* The question of Claude about a mark, or a comment of its own, with a field for the answer. An answer that was typed is kept, as a comment is. */
+function discuss(m, s) {
+  shut();
+  const box = el("div", "editor"), area = el("textarea", "talk"), row = el("div"), [x, y] = corner(m);
+  const button = (name, act, cls) => { const b = el("button", cls || "", name); b.onclick = act; row.append(b); };
+  const finish = verdict => { const t = area.value.trim(); editor = null; box.remove(); if (t || verdict) reply(m, t, verdict); draw(); };
+  box.append(el("div", "head" + (m.by ? " claude" : ""), title(m))); if (m.text) box.append(el("div", "said", m.text));
+  for (const q of m.talk || []) box.append(el("div", "reply", (q.who === "claude" ? "Claude: " : "You: ") + q.text));
+  area.placeholder = m.by ? "Add something (optional)" : "Your answer"; area.setAttribute("aria-label", "Answer");
+  if (m.by) { button("Dismiss", () => finish("dismissed")); button("Reply", () => finish()); if (m.verdict !== "accepted") button("Accept", () => finish("accepted"), "save"); }
+  else { if (m.type === "text") button("Edit comment", () => { finish(); edit(m, s); }); else row.append(el("span")); button("Answer", () => finish(), "save"); }
+  box.append(area, row); s.box.append(box);
+  const W = s.box.clientWidth, H = s.box.clientHeight, w = box.offsetWidth, h = box.offsetHeight, top = y * H + 18 + h < H ? y * H + 18 : y * H - 18 - h;
+  box.style.left = Math.max(6, Math.min(x * W - w / 2, W - w - 6)) + "px"; box.style.top = Math.max(6, top) + "px";
+  area.onkeydown = e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); shut(); } };
+  box.onpointerdown = e => e.stopPropagation(); box.onclick = e => e.stopPropagation();
+  editor = () => finish(); area.focus({preventScroll: true});
+}
+function reply(m, text, verdict) {
+  const at = Date.now(); if (text) m.talk = [...(m.talk || []), {who: "user", text, at}];
+  if (verdict) m.verdict = verdict; if (verdict === "dismissed") m.status = "done";
+  push({op: "answer", note, id: m.id, text, at, ...(verdict && {verdict})});
 }
 const shut = () => { if (editor) editor(); };
 
@@ -537,27 +596,79 @@ addEventListener("dragleave", e => { if (!e.relatedTarget) $("#drop").hidden = t
 addEventListener("drop", e => { if (!carries(e)) return; e.preventDefault(); $("#drop").hidden = true; addFiles([...e.dataTransfer.files]); });
 
 /* ---------- sending ---------- */
-/* The button wakes an agent that runs wait.py. The dot is green while one waits. */
-let listening = false, sent = false;
+/* The button wakes an agent that runs wait.py. The dot is green while one waits. Otherwise the server keeps the request until one
+   does, for example when Claude has finished the marks from before; a second press takes it back. */
+let listening = false, sent = false, wanted = [], sending = false;
+const forClaude = m => m.status !== "done" && !(m.by && waits(m));       // a comment of Claude counts once it is accepted or answered
+const tell = op => fetch("/api/op", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(op)}).then(async r => { if (!r.ok) throw new Error(r.status); return r.json(); });
 function sendButton() {
-  const open = [...marks.values()].some(m => m.status !== "done") || !!desk.querySelector(".editor textarea")?.value.trim(), b = $("#send"); b.className = listening ? "on" : ""; b.disabled = sent || !open;
-  b.title = sent ? "Sent, Claude has not started yet" : !open ? "Draw or comment first" : listening ? "Claude is waiting for your marks" : "Claude is not waiting; write \"look\" in the chat instead";
+  const open = [...marks.values()].some(forClaude) || !!desk.querySelector(".editor textarea")?.value.trim(), b = $("#send"); b.className = sent ? "held" : listening ? "on" : ""; b.disabled = !sent && !open;
+  b.title = sent ? "Claude gets your marks as soon as it is ready. Press again to cancel. If Claude is not running, write \"look\" in the chat." : !open ? "Draw or comment first" : listening ? "Claude is waiting for your marks" : "Claude is busy or not running. Your marks are sent as soon as it is ready.";
+  const name = sent ? ["Cancel", " sending"] : ["Send", " to Claude"]; if (b.dataset.name !== name[0]) { b.dataset.name = name[0]; b.querySelector("span").replaceChildren(name[0], el("span", "", name[1])); }
+  const held = wanted.includes("review:" + note), r = $("#review"); r.className = held ? "held" : ""; r.disabled = !note; r.title = held ? "Claude reviews this PDF as soon as it is ready" : "Ask Claude to review this PDF";
+  $("#asking").textContent = held ? "Claude starts the review as soon as it is ready. If Claude is not running, write “review” in the chat." : "Claude puts its comments on this PDF. You accept or dismiss each one."; $("#about").hidden = held; $("#request").textContent = held ? "Cancel the review" : "Ask for a review";
 }
 async function askButton() {
   try {
-    const before = sent, j = await (await fetch("/api/button")).json(); listening = j.listening; sent = j.sent;
-    if (before && !sent) { if (listening || Date.now() - sentAt < 20000) say("Claude is reading your marks"); }
-  } catch { listening = sent = false; }
+    if (sending) return;
+    const before = sent, review = wanted, j = await (await fetch("/api/button")).json(); if (sending) return; listening = j.listening; sent = j.sent; wanted = j.asked || [];
+    if (before && !sent && listening) say("Claude is reading your marks"); else if (review.includes("review:" + note) && !wanted.includes("review:" + note) && listening) say("Claude is starting the review");
+  } catch { listening = sent = false; wanted = []; }
   sendButton();
 }
 let sentAt = 0;
 $("#send").onclick = async () => {
-  shut(); if (queue.length || busy) await flush();
-  if (queue.length) return say("Your marks are not saved yet, try again in a moment", true);
-  try { const r = await fetch("/api/op", {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"op":"send"}'}); sent = (await r.json()).sent; } catch { sent = false; }
-  if (sent) { sentAt = Date.now(); say("Sent to Claude"); } else { say("Claude is not waiting. Write \"look\" in the chat.", true); warned = performance.now(); }
+  if (sending || Date.now() - sentAt < 1200) return;               // a double click must not take it back at once
+  sending = true;
+  try {
+    shut();
+    if (sent) { const j = await tell({op: "unsend", what: "marks"}); sent = j.sent; say("Not sent"); return; }
+    if (queue.length || busy) await flush();
+    if (queue.length) { say("Your marks are not saved yet, try again in a moment", true); return; }
+    const j = await tell({op: "send", what: "marks"}); sent = j.sent; listening = j.listening; sentAt = Date.now(); memory("base-" + note, info.version);
+    say(listening ? "Sent to Claude" : "Will be sent when Claude is ready");
+  } catch { say("The comment page is not running", true); warned = performance.now(); }
+  finally { sending = false; sendButton(); }
+};
+
+/* ---------- asking for a review ---------- */
+function closeAsk() { $("#ask").hidden = true; $("#review").setAttribute("aria-expanded", "false"); }
+$("#review").onclick = () => { if (!$("#ask").hidden) return closeAsk(); shut(); if (!$("#search").hidden) closeSearch(); sendButton(); $("#ask").hidden = false; $("#review").setAttribute("aria-expanded", "true"); if (!$("#about").hidden) $("#about").focus(); };
+$("#request").onclick = async () => {
+  const what = "review:" + note, held = wanted.includes(what);
+  try { const j = await tell(held ? {op: "unsend", what} : {op: "send", what, about: $("#about").value.trim()}); wanted = j.asked; listening = j.listening; closeAsk(); if (!held) $("#about").value = "";
+    say(held ? "No review" : listening ? "Claude is asked for a review" : "Claude will review when it is ready"); }
+  catch { say("The comment page is not running", true); warned = performance.now(); }
   sendButton();
 };
+$("#ask").onkeydown = e => { e.stopPropagation(); if (e.key === "Escape") closeAsk(); };
+document.addEventListener("pointerdown", e => { if (!e.target.closest("#ask,#review")) closeAsk(); }, true);
+
+/* ---------- what a rebuild has changed ---------- */
+/* The page remembers the version from which it compares: the one that was shown when the marks were sent, or when "Done" was pressed. */
+function memory(key, value) { try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch {} return null; }
+let changed = [], turn = -1;
+async function compare() {
+  const id = note, to = info.version, from = memory("base-" + id); changed = []; turn = -1; showChanges();
+  if (!from) return memory("base-" + id, to);
+  if (from === to) return;
+  try { const r = await fetch(`/changes/${id}/${from}/${to}`); if (id !== note || to !== info.version) return;
+    if (!r.ok) return memory("base-" + id, to);                    // the earlier version is not kept any more
+    const all = await r.json(); if (id !== note || to !== info.version) return; changed = all; showChanges(); } catch {}
+}
+function showChanges() {
+  document.querySelectorAll(".changed").forEach(e => e.remove()); $("#changes").hidden = !changed.length; if (!changed.length) return;
+  changed.forEach((c, j) => c.boxes.forEach(([page, x0, y0, x1, y1]) => { const s = sheets[page - 1]; if (!s) return;
+    const d = el("div", "changed" + (c.gone ? " gone" : "") + (j === turn ? " now" : "")); d.style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`; s.box.append(d); }));
+  const c = changed[turn]; $("#which").textContent = c ? `Change ${turn + 1} / ${changed.length}` : changed.length === 1 ? "1 change" : `${changed.length} changes`;
+  $("#was").textContent = $("#was").title = !c ? "" : c.gone ? `Removed: ${c.old}` : c.old ? `Was: ${c.old}` : "Added";
+}
+function toChange(by) {
+  if (!changed.length) return; turn = turn < 0 ? (by > 0 ? 0 : changed.length - 1) : (turn + by + changed.length) % changed.length; showChanges();
+  const [page, , y] = changed[turn].boxes[0], s = sheets[page - 1]; if (s) { go({k: page - 1, part: Math.max(0, y - desk.clientHeight * 0.3 / s.box.offsetHeight)}); pageNumber(); }
+}
+$("#later").onclick = () => toChange(1); $("#earlier").onclick = () => toChange(-1);
+$("#seen").onclick = () => { memory("base-" + note, info.version); changed = []; turn = -1; showChanges(); };
 setInterval(askButton, 1500); askButton();
 /* The button follows the marks at once: the list is made anew with every change of them, and a comment counts while it is typed. */
 new MutationObserver(sendButton).observe(list, {childList: true}); desk.addEventListener("input", sendButton);

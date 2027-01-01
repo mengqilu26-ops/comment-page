@@ -59,10 +59,18 @@ button[aria-pressed=true]{background:var(--soft)!important;border-color:var(--ma
 .placing .sheet{cursor:copy}
 .pin{position:absolute;z-index:2;transform:translate(-50%,-50%);min-width:24px;height:24px;padding:0 6px;border:2px solid #fff;border-radius:12px;background:var(--mark);color:#fff;font-size:12px;font-weight:600;line-height:18px;box-shadow:0 1px 3px rgba(20,30,40,.45)}
 .drawing .pin{pointer-events:none}
+.pin.claude{background:var(--focus)}
+.pin.asks{box-shadow:0 0 0 3px #f59e0b}
+.noted{position:absolute;z-index:1;background:rgba(11,99,181,.14);border-bottom:2px solid rgba(11,99,181,.6);pointer-events:none;mix-blend-mode:multiply}
+.editor .head{display:block;margin:0 0 4px;font-weight:600;color:var(--mark)}
+.editor .head.claude,.where.claude{color:var(--focus)}
+.editor .said,.editor .reply{display:block;margin:0 0 6px;max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.asked{margin-top:4px;color:#a14a00;font-weight:600}
 .editor{position:absolute;z-index:3;width:270px;max-width:92%;padding:8px;background:#fff;border:1px solid var(--mark);border-radius:8px;box-shadow:0 6px 20px rgba(20,30,40,.25)}
 .editor textarea{display:block;width:100%;min-height:84px;resize:vertical;border:1px solid var(--line);border-radius:6px;padding:6px}
 .editor div{display:flex;justify-content:space-between;margin-top:6px}
 .editor button,.item button{border:1px solid var(--line);border-radius:6px;background:#fff;padding:3px 10px}
+.editor .talk{min-height:54px}
 .editor .save{background:var(--mark);border-color:var(--mark);color:#fff}
 #list{width:270px;overflow:auto;background:#fff;border-left:1px solid var(--line);padding:10px 12px}
 #list[hidden]{display:none}
@@ -389,17 +397,25 @@ function line(points, ratio) {
   for (let i = 1; i < q.length - 1; i++) d += `Q${f(q[i][0])} ${f(q[i][1])} ${f((q[i][0] + q[i + 1][0]) / 2)} ${f((q[i][1] + q[i + 1][1]) / 2)}`;
   const e = q[q.length - 1]; return d + `L${f(e[0])} ${f(e[1])}`;
 }
+/* Claude can ask about a mark, and it can make comments of its own. */
+const last = m => m.talk && m.talk.length ? m.talk[m.talk.length - 1].who : m.by;
+const waits = m => m.status !== "done" && !m.verdict && last(m) === "claude";         // it is the user's turn
+const corner = m => m.type === "text" ? [m.x, m.y] : [Math.min(.98, Math.max(...m.points.map(p => p[0])) + .012), Math.max(.01, Math.min(...m.points.map(p => p[1])))];
+const title = m => m.by ? `Claude's comment ${m.n ?? ""}` : m.type === "text" ? `Comment ${m.n ?? ""}` : m.type === "pen" ? "Drawing" : "Highlight";
 const open = () => [...marks.values()].filter(m => m.status !== "done").sort((a, b) => a.created - b.created);
 function draw() {
   for (const s of sheets) { s.svg.replaceChildren(); s.pins.forEach(p => p.remove()); s.pins = []; }
   for (const m of open()) {
     const {k, old} = place(m), s = sheets[k]; if (!s) continue;
-    if (m.type === "text") {
-      const pin = el("button", "pin" + (old ? " old" : ""), m.n == null ? "•" : m.n); pin.dataset.id = m.id;
-      pin.style.left = 100 * m.x + "%"; pin.style.top = 100 * m.y + "%"; pin.title = m.text; pin.setAttribute("aria-label", "Comment " + (m.n ?? ""));
-      pin.onclick = e => { e.stopPropagation(); tool === "erase" ? erase([m.id]) : edit(m, s); };
+    const talk = m.by || (m.talk && m.talk.length);
+    if (m.type === "text" || talk) {
+      const ask = waits(m), pin = el("button", "pin" + (old ? " old" : "") + (m.by ? " claude" : "") + (ask && !m.by ? " asks" : ""), (m.type !== "text" ? "" : m.n == null ? "•" : m.n) + (m.verdict === "accepted" ? "✓" : ask && !m.by || m.type !== "text" ? "?" : "")), [x, y] = corner(m); pin.dataset.id = m.id;
+      pin.style.left = 100 * x + "%"; pin.style.top = 100 * y + "%"; pin.title = m.by || !talk ? m.text : m.talk[m.talk.length - 1].text; pin.setAttribute("aria-label", title(m).trim() + (ask && !m.by ? ", Claude asks" : ""));
+      pin.onclick = e => { e.stopPropagation(); tool === "erase" ? erase([m.id]) : talk ? discuss(m, s) : edit(m, s); };
       s.box.append(pin); s.pins.push(pin);
-    } else {
+      if (!old) for (const [x0, y0, x1, y1] of m.boxes || []) { const d = el("div", "noted"); d.style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`; s.box.append(d); s.pins.push(d); }
+    }
+    if (m.type !== "text") {
       const p = document.createElementNS(NS, "path"); p.setAttribute("class", m.type + (old ? " old" : "")); p.setAttribute("d", line(m.points, s.ratio)); p.style.stroke = shade(m); s.svg.append(p);
     }
   }
@@ -408,18 +424,20 @@ function draw() {
 function panel() {
   const live = open(), groups = [];
   const collect = all => { const out = [], ink = new Map();
-    for (const m of all) { if (m.type === "text") { out.push({m, k: place(m).k, y: m.y}); continue; }
+    for (const m of all) { if (m.type === "text" || m.talk) { out.push({m, k: place(m).k, y: corner(m)[1]}); continue; }
       const k = place(m).k, key = k + (m.reply || ""); if (!ink.has(key)) { const g = {k, y: Math.min(...m.points.map(p => p[1])), ink: [], reply: m.reply}; ink.set(key, g); out.push(g); } ink.get(key).ink.push(m); }
     return out.sort((a, b) => a.k - b.k || a.y - b.y); };
   const kind = ink => ink.every(m => m.type === "pen") ? "Drawing" : ink.every(m => m.type === "highlight") ? "Highlight" : "Drawing and highlight";
   const item = (g, done) => { const box = el("div", "item"), b = el("button", "go");
     const old = place(g.m || g.ink[0]).old && !done;
-    b.append(el("div", "where", (g.m ? `Comment ${g.m.n ?? ""}` : kind(g.ink)) + `, page ${g.k + 1}` + (old ? " (made on an earlier version)" : "")));
-    if (g.m) b.append(el("div", "said", g.m.text));
-    b.onclick = () => { go({k: g.k, part: Math.max(0, g.y - 0.15)}); };
+    b.append(el("div", "where" + (g.m && g.m.by ? " claude" : ""), (g.m ? title(g.m) : kind(g.ink)) + `, page ${g.k + 1}` + (old ? " (made on an earlier version)" : "")));
+    if (g.m && g.m.text) b.append(el("div", "said", g.m.text));
+    if (g.m) { for (const q of g.m.talk || []) b.append(el("div", "reply", (q.who === "claude" ? "Claude: " : "You: ") + q.text));
+      const turn = done ? (g.m.verdict === "dismissed" ? "Dismissed" : "") : g.m.verdict === "accepted" ? "Accepted, not done yet" : waits(g.m) ? (g.m.by ? "Accept or dismiss" : "Claude asks you") : ""; if (turn) b.append(el("div", "asked", turn)); }
+    b.onclick = () => { go({k: g.k, part: Math.max(0, g.y - 0.15)}); if (!done && g.m && (g.m.by || g.m.talk) && sheets[g.k]) discuss(g.m, sheets[g.k]); };
     box.append(b);
     if (done) { if (g.reply || (g.m && g.m.reply)) box.append(el("div", "reply", g.reply || g.m.reply));
-      const again = el("button", "again", "Open again"); again.onclick = () => { for (const m of g.m ? [g.m] : g.ink) { m.status = "open"; delete m.reply; delete m.closed; put(m); } draw(); }; box.append(again); }
+      const again = el("button", "again", "Open again"); again.onclick = () => { for (const m of g.m ? [g.m] : g.ink) { m.status = "open"; delete m.reply; delete m.closed; delete m.verdict; put(m); } draw(); }; box.append(again); }
     return box; };
   const now = collect(live), past = collect([...marks.values()].filter(m => m.status === "done"));
   list.replaceChildren(el("h2", "", "Marks"));
@@ -450,6 +468,29 @@ function edit(m, s) {
   ok.onclick = () => shut(); del.onclick = () => { clearTimeout(timer); editor = null; box.remove(); if (before !== null) m.text = before; erase([m.id]); };
   editor = () => { store(); clearTimeout(timer); editor = null; box.remove(); if (!area.value.trim() && marks.has(m.id)) erase([m.id]); draw(); };
   area.focus();
+}
+/* The question of Claude about a mark, or a comment of its own, with a field for the answer. An answer that was typed is kept, as a comment is. */
+function discuss(m, s) {
+  shut();
+  const box = el("div", "editor"), area = el("textarea", "talk"), row = el("div"), [x, y] = corner(m);
+  const button = (name, act, cls) => { const b = el("button", cls || "", name); b.onclick = act; row.append(b); };
+  const finish = verdict => { const t = area.value.trim(); editor = null; box.remove(); if (t || verdict) reply(m, t, verdict); draw(); };
+  box.append(el("div", "head" + (m.by ? " claude" : ""), title(m))); if (m.text) box.append(el("div", "said", m.text));
+  for (const q of m.talk || []) box.append(el("div", "reply", (q.who === "claude" ? "Claude: " : "You: ") + q.text));
+  area.placeholder = m.by ? "Add something (optional)" : "Your answer"; area.setAttribute("aria-label", "Answer");
+  if (m.by) { button("Dismiss", () => finish("dismissed")); button("Reply", () => finish()); if (m.verdict !== "accepted") button("Accept", () => finish("accepted"), "save"); }
+  else { if (m.type === "text") button("Edit comment", () => { finish(); edit(m, s); }); else row.append(el("span")); button("Answer", () => finish(), "save"); }
+  box.append(area, row); s.box.append(box);
+  const W = s.box.clientWidth, H = s.box.clientHeight, w = box.offsetWidth, h = box.offsetHeight, top = y * H + 18 + h < H ? y * H + 18 : y * H - 18 - h;
+  box.style.left = Math.max(6, Math.min(x * W - w / 2, W - w - 6)) + "px"; box.style.top = Math.max(6, top) + "px";
+  area.onkeydown = e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); shut(); } };
+  box.onpointerdown = e => e.stopPropagation(); box.onclick = e => e.stopPropagation();
+  editor = () => finish(); area.focus({preventScroll: true});
+}
+function reply(m, text, verdict) {
+  const at = Date.now(); if (text) m.talk = [...(m.talk || []), {who: "user", text, at}];
+  if (verdict) m.verdict = verdict; if (verdict === "dismissed") m.status = "done";
+  push({op: "answer", note, id: m.id, text, at, ...(verdict && {verdict})});
 }
 const shut = () => { if (editor) editor(); };
 
