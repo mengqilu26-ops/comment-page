@@ -28,9 +28,9 @@ Take `local/` if you are not sure. `hosted/` needs the database of Claude artifa
 
 ## Set up the local version
 
-Give your agent this message:
+[SETUP.md](SETUP.md) explains every step. In short, give your agent this message:
 
-> Clone this repository and read `local/SKILL.md`. Remember it as the way to open a comment page and what to do when I write "look". Then open a comment page for my paper `<path to the PDF>`; its source is `<path to the .tex file>`.
+> Read `local/SKILL.md` in this folder. Remember it as the way to open a comment page and what to do when I write "look". Then open a comment page for my paper `<path to the PDF>`; its source is `<path to the .tex file>`.
 
 With Claude Code you can instead copy the folder `local` to `~/.claude/skills/comment-page`; then it is a skill, and you only ask for a comment page.
 
