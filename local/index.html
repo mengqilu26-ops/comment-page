@@ -84,6 +84,11 @@ button[aria-pressed=true]{background:var(--soft)!important;border-color:var(--ma
 .empty{margin:20vh auto 0;max-width:420px;text-align:center;color:var(--muted);font-size:16px}
 #drop{position:absolute;inset:8px;z-index:9;display:grid;place-items:center;border:3px dashed var(--mark);border-radius:12px;background:rgba(248,236,250,.92);color:var(--mark);font-size:20px;font-weight:600;pointer-events:none}
 #drop[hidden]{display:none}
+#send{gap:6px;position:sticky;right:0;z-index:2;box-shadow:0 0 0 4px var(--bar)}      /* stays in sight when the line of tools is wider than the window */
+#send:disabled{color:#98a2ad;cursor:default}
+#send i{width:9px;height:9px;border-radius:50%;background:#a5afb8;flex:none}
+#send.on i{background:#16a34a}
+@media (max-width:820px){ #send span span{display:none}}
 details{margin-top:14px}
 summary{cursor:pointer;font-weight:600}
 @media (max-width:820px){
@@ -109,6 +114,7 @@ summary{cursor:pointer;font-weight:600}
   <span class="count"><input id="page" inputmode="numeric" aria-label="Page"> / <span id="pages"></span></span>
   <button id="back" title="Back to where you clicked the link (Alt+Left)" hidden>Back</button>
   <button id="seek" aria-label="Search" title="Search the text (Ctrl+F)" aria-expanded="false"><svg viewBox="0 0 20 20"><path d="M9 3a6 6 0 1 0 0 12A6 6 0 0 0 9 3zM13.500 13.500L18 18"/></svg></button>
+  <button id="send" disabled><i></i><span>Send<span> to Claude</span></span></button>
   <button id="toggle" aria-label="Marks" title="List of the marks" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M8 5h9M8 10h9M8 15h9M3.500 5h.01M3.500 10h.01M3.500 15h.01"/></svg><span id="open"></span></button>
 </header>
 <div id="main"><div id="desk" tabindex="-1"></div><span id="status" role="status"></span><aside id="list" aria-label="Marks" hidden></aside>
@@ -528,6 +534,30 @@ const carries = e => [...(e.dataTransfer?.types || [])].includes("Files");
 addEventListener("dragover", e => { if (carries(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; $("#drop").hidden = false; } });
 addEventListener("dragleave", e => { if (!e.relatedTarget) $("#drop").hidden = true; });
 addEventListener("drop", e => { if (!carries(e)) return; e.preventDefault(); $("#drop").hidden = true; addFiles([...e.dataTransfer.files]); });
+
+/* ---------- sending ---------- */
+/* The button wakes an agent that runs wait.py. The dot is green while one waits. */
+let listening = false, sent = false;
+function sendButton() {
+  const open = [...marks.values()].filter(m => m.status !== "done").length, b = $("#send"); b.className = listening ? "on" : ""; b.disabled = sent || !open;
+  b.title = sent ? "Sent, Claude has not started yet" : !open ? "Draw or comment first" : listening ? "Claude is waiting for your marks" : "Claude is not waiting; write \"look\" in the chat instead";
+}
+async function askButton() {
+  try {
+    const before = sent, j = await (await fetch("/api/button")).json(); listening = j.listening; sent = j.sent;
+    if (before && !sent) { if (listening || Date.now() - sentAt < 20000) say("Claude is reading your marks"); }
+  } catch { listening = sent = false; }
+  sendButton();
+}
+let sentAt = 0;
+$("#send").onclick = async () => {
+  shut(); if (queue.length || busy) await flush();
+  if (queue.length) return say("Your marks are not saved yet, try again in a moment", true);
+  try { const r = await fetch("/api/op", {method: "POST", headers: {"Content-Type": "application/json"}, body: '{"op":"send"}'}); sent = (await r.json()).sent; } catch { sent = false; }
+  if (sent) { sentAt = Date.now(); say("Sent to Claude"); } else { say("Claude is not waiting. Write \"look\" in the chat.", true); warned = performance.now(); }
+  sendButton();
+};
+setInterval(askButton, 1500); askButton();
 
 /* ---------- controls ---------- */
 function pick(t) { shut(); tool = t; document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === t));

@@ -13,7 +13,7 @@ from links import links
 
 HERE = Path(__file__).resolve().parent
 TEXLIVE = sorted(Path("C:/texlive").glob("*/bin/win*"), reverse=True)     # its pdftotext gives word positions, the one of xpdf does not
-REGISTRY = HERE / "projects.json"                                          # the port of every project
+REGISTRY = Path.home() / ".comment_page" / "projects.json"                 # the port of every project; not next to the program, as an update of a plugin replaces that folder
 DPI = 170
 COLORS = {"pen": {"purple": "#a21caf", "red": "#dc2626", "blue": "#1d4ed8", "green": "#15803d", "black": "#1d2730"},      # the first one is used
           "highlight": {"yellow": "#ffd400", "green": "#6fdc4b", "blue": "#5cc3ff", "pink": "#ff7ac0"}}                    # if a mark has no color
@@ -53,12 +53,13 @@ def new_key(notes, stem):
 
 def port_of(project):
     """Every project keeps its own port, so that several pages can be open at the same time."""
-    known = json.loads(REGISTRY.read_text("utf-8")) if REGISTRY.exists() else {}
+    old = HERE / "projects.json"                           # where earlier versions kept it
+    known = next((json.loads(f.read_text("utf-8")) for f in (REGISTRY, old) if f.exists()), {})
     key = str(Path(project).resolve())
     if key not in known:
         port = 8765
         while port in known.values() or not free(port): port += 1
-        known[key] = port; REGISTRY.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
+        known[key] = port; REGISTRY.parent.mkdir(exist_ok=True); REGISTRY.write_text(json.dumps(known, ensure_ascii=False, indent=1), "utf-8")
     return known[key]
 
 
@@ -114,7 +115,7 @@ class Store:
         self.project = Path(project).resolve(); self.base = self.project / "comment_page"
         self.listed, self.known = None, {}
         self.data = self.base / "comments"; self.kept = self.data / "versions"
-        self.kept.mkdir(parents=True, exist_ok=True)
+        self.kept.mkdir(parents=True, exist_ok=True); self.heard, self.sent = -1e9, False      # when an agent last waited for the button, and if it was pressed
         tag = hashlib.sha1(str(self.data).encode()).hexdigest()[:8]
         self.cache = Path(tempfile.gettempdir()) / ("comment_page_" + tag); self.cache.mkdir(exist_ok=True)
         self.lock, self.slots, self.drawing = threading.RLock(), threading.Semaphore(3), {}
@@ -187,9 +188,27 @@ class Store:
                     for page in range(1, len(v.pages) + 1):
                         if self.current[note] is not v: break
                         self.image(note, v.id, page)
-                    else: ready.add(v.id)
+                    else: ready.add(v.id); self.tidy(note, v.id)
                 except Exception as err: print("not prepared:", note, repr(err), flush=True)
             time.sleep(3)
+
+    def tidy(self, note, vid):
+        """Deletes the page pictures of earlier versions, which would pile up with every build. They are drawn again if they are needed."""
+        for f in self.cache.glob(f"{note}_*.png"):
+            if re.fullmatch(re.escape(note) + r"_(?!" + vid + r")[0-9a-f]{12}_\d+\.png", f.name):
+                try: f.unlink()
+                except OSError: pass
+
+    # the button "Send to Claude"
+    def listening(self): return time.monotonic() - self.heard < 8
+
+    def wait(self):
+        """An agent asks if the button was pressed."""
+        with self.lock: self.heard = time.monotonic(); sent, self.sent = self.sent, False; return sent
+
+    def send(self):
+        """The button was pressed. Without an agent that waits, nothing is kept, so that it does not start much later."""
+        with self.lock: self.sent = self.listening(); return self.sent
 
     # the marks
     def load(self, note):
@@ -316,6 +335,7 @@ def make_handler(store, port):
                     try: out.append({"id": k, "title": q["title"], "version": store.latest(k).id, "rev": store.load(k)["rev"]})
                     except FileNotFoundError: out.append({"id": k, "title": q["title"], "version": None, "rev": 0})
                 return self.send(200, {"project": str(store.project), "notes": out, "colors": COLORS})
+            if u.path == "/api/button": return self.send(200, {"listening": store.listening(), "sent": store.sent and store.listening()})
             if u.path == "/api/note":
                 k = parse_qs(u.query)["id"][0]; v = store.latest(k); d = store.load(k)
                 return self.send(200, {"id": k, "title": store.notes[k]["title"], "version": v.id, "pages": v.pages, "rev": d["rev"], "marks": d["marks"]})
@@ -336,7 +356,10 @@ def make_handler(store, port):
                 return self.send(200, {"id": store.add(parse_qs(u.query).get("title", [""])[0].strip(), self.rfile.read(size))})
             if self.path != "/api/op" or size > 5_000_000 or not self.headers.get("Content-Type", "").startswith("application/json"):
                 self.close_connection = True; return self.send(400, {"error": "bad request"})
-            q = json.loads(self.rfile.read(size)); note = q["note"]; store.notes[note]
+            q = json.loads(self.rfile.read(size))
+            if q["op"] == "wait": return self.send(200, {"sent": store.wait()})
+            if q["op"] == "send": return self.send(200, {"sent": store.send()})
+            note = q["note"]; store.notes[note]
             if q["op"] == "put": rev, mark = store.put(note, q["mark"]); return self.send(200, {"rev": rev, "mark": mark})
             if q["op"] == "delete": return self.send(200, {"rev": store.delete(note, set(q["ids"]))})
             if q["op"] == "done":

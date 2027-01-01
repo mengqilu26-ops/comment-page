@@ -15,7 +15,7 @@ It is one line of icons, from left to right: the list of PDFs, read and scroll (
 
 **When I write "look"**
 
-1. Read all documents of the collections `marks` and `closed` and save them as `marks.json` and `closed.json`. Run `python comment_page.py marks marks.json closed.json --out pictures` and look at every picture it makes: handwriting, circles and arrows are clear only there. If I say "this" or "here", I mean my newest mark.
+1. Read all documents of the collections `marks` and `closed` and save them as `marks.json` and `closed.json`. Run `python comment_page.py marks marks.json closed.json --out pictures` and look at the pictures it names at the end, usually one: handwriting, circles and arrows are clear only there. There is none if I only typed. Only marks that were not read before are listed; `--again` lists all that are open. If a part is cut off, add `--pages 7` to see the whole of page 7. Do not take screenshots of the page to see my marks. If I say "this" or "here", I mean my newest mark.
 2. Tell me in one or two lines how you understand my marks. Ask only about those that are really unclear.
 3. Change the LaTeX source, rebuild the PDF, run `build` again, and update the same artifact, so that the link stays the same. Replace the old files in `pages`. My marks stay where they are.
 4. Close what you have handled: `python comment_page.py close marks.json,closed.json 3 page:7 --reply "what you did"` (3 is the number of a comment, `page:7` means all drawings on page 7). It prints a document; write it into the collection `closed`. Never change or delete anything in `marks`. Leave unfinished marks open and say which ones.

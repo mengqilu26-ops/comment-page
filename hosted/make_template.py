@@ -11,12 +11,13 @@ def sub(old, new, count=1):
 
 sub('<title>Comment page</title>\n<link rel="icon" href="data:,">',
     '<title>Comment page</title>\n<meta name="claude:search" content="A page for commenting on a PDF. It shows the pages of a document one under the other, with tools at the top to draw with a pen, highlight, write numbered comments and erase. The marks are saved by themselves, and a list at the side shows open and finished ones. Also known as PDF annotation or markup page.">')
-# a published page has no server that could read a new PDF
+# a published page has no server that could read a new PDF or wake an agent
 def cut(start, end):
     global t
     assert t.count(start) == 1 and t.count(end) == 1, start
     t = t[:t.index(start)] + t[t.index(end):]
 cut('  <button id="add"', '  <div class="group" role="group" aria-label="Tools">')
+cut('  <button id="send"', '  <button id="toggle"')
 cut('  <div id="drop"', '  <div id="colors" class="float"')
 cut('#drop{', 'details{margin-top:14px}')
 cut('/* ---------- adding a PDF ---------- */', '/* ---------- controls ---------- */')
