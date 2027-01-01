@@ -17,9 +17,10 @@ def cut(start, end):
     assert t.count(start) == 1 and t.count(end) == 1, start
     t = t[:t.index(start)] + t[t.index(end):]
 cut('  <button id="add"', '  <div class="group" role="group" aria-label="Tools">')
-cut('  <button id="send"', '  <button id="toggle"')
+cut('  <button id="review"', '  <button id="toggle"')
 cut('  <div id="drop"', '  <div id="colors" class="float"')
 cut('#drop{', 'details{margin-top:14px}')
+sub('{ build(spot); compare(); }', 'build(spot);')               # what has changed is compared by the server
 cut('/* ---------- adding a PDF ---------- */', '/* ---------- controls ---------- */')
 
 sub('<script>\n"use strict";', '<script id="data" type="application/json">__DATA__</script>\n<script>\n"use strict";')

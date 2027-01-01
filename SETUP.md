@@ -50,8 +50,9 @@ With Claude Code you can install it as a plugin instead (see the README). Then y
 
 1. The page opens in the browser. To open another PDF, drop it on the page or use the folder button (only in the local version). Choose a tool at the top: pen, highlighter or speech bubble. The arrow is for scrolling and for the links of the PDF.
 2. Draw on the paper or write comments. They are saved by themselves.
-3. Press "Send to Claude" (the dot is green when Claude is waiting) or write "look" to your agent. It reads your marks, changes the source and builds the PDF again.
-4. The page shows the new PDF after a few seconds. Finished marks are in the list at the upper right, under Done.
+3. Press "Send to Claude" (the dot is green when Claude is waiting; otherwise your marks are sent when it is ready) or write "look" to your agent. It reads your marks, changes the source and builds the PDF again.
+4. The page shows the new PDF after a few seconds. The changed words are green; press Done at the bottom to hide them. Finished marks are in the list at the upper right, under Done.
+5. To get comments from Claude, press the sheet icon next to "Send to Claude", then accept or dismiss each one and send.
 
 Your paper and your marks stay in your own folder, and the page can be opened only on your computer. What your agent reads goes to your agent as usual.
 

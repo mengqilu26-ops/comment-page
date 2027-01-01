@@ -5,19 +5,46 @@ python read_comments.py --project P --out FOLDER --again      all open marks, al
 python read_comments.py --project P --out FOLDER --pages 3 7  all open marks on these pages, with a picture of each whole page
 python read_comments.py --project P done NOTE 3 5 --reply "..."     close marks of a PDF (comment numbers or ids), with a reply
 python read_comments.py --project P done NOTE page:7 --reply "..."  close all drawings made on page 7
+python read_comments.py --project P ask NOTE 3 --text "..."        ask the user something about a mark; the question appears beside it
+python read_comments.py --project P review NOTE --file FILE.json   put your own comments on the PDF: [{"words": "exact words of the PDF", "text": "the comment"}]
 P is the project folder, the one that contains comment_page. NOTE is the name in square brackets in the list."""
-import argparse, hashlib, json, sys, time, urllib.request
+import argparse, hashlib, json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
-from server import COLORS, Store, port_of, running
+from server import COLORS, Store, port_of, running, waits
 
 sys.stdout.reconfigure(encoding="utf-8")
-ap = argparse.ArgumentParser(); ap.add_argument("what", nargs="*"); ap.add_argument("--reply", default=""); ap.add_argument("--out")
+ap = argparse.ArgumentParser(); ap.add_argument("what", nargs="*"); ap.add_argument("--reply", default=""); ap.add_argument("--text", default=""); ap.add_argument("--file"); ap.add_argument("--out")
 ap.add_argument("--again", action="store_true"); ap.add_argument("--pages", nargs="+", type=int, default=[])
 ap.add_argument("--project", required=True)
 a = ap.parse_args(); store = Store(a.project)
 known = store.cache / "shown.json"; shown = json.loads(known.read_text("utf-8")) if known.exists() else {}      # the marks that were read
 
+
+def server(op):
+    """The server makes the change if it runs, so that nothing is overwritten."""
+    try: return json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port_of(a.project)}/api/op", json.dumps(op).encode(), {"Content-Type": "application/json"}), timeout=60).read())
+    except urllib.error.HTTPError as err: sys.exit(f"not done: {json.loads(err.read()).get('error')} (after an update of the comment page, server.py must be started again)")
+
+
+if a.what[:1] == ["ask"]:
+    if len(a.what) < 3 or not a.text.strip(): sys.exit("say which marks, and what you ask: ask NOTE 3 --text \"...\"")
+    note, ids = a.what[1], a.what[2:]
+    if note not in store.notes: sys.exit(f"there is no PDF [{note}]")
+    hit = server({"op": "ask", "note": note, "ids": ids, "text": a.text})["changed"] if running(a.project) else store.ask(note, set(ids), a.text)[1]
+    sys.exit(print("asked about marks:", hit) if hit else "none of these marks is open")
+
+if a.what[:1] == ["review"]:
+    if len(a.what) != 2 or not a.file: sys.exit("say which PDF and give the comments: review NOTE --file FILE.json")
+    note, items = a.what[1], json.loads(Path(a.file).read_text("utf-8"))
+    if note not in store.notes: sys.exit(f"there is no PDF [{note}]")
+    if not isinstance(items, list): sys.exit("the file must hold a list")
+    if running(a.project): j = server({"op": "review", "note": note, "items": items}); added, wrong = j["added"], j["wrong"]
+    else: added, wrong = store.review(note, items)[1:]
+    print(f"{len(added)} comments put on the PDF" + (f", numbers {', '.join(map(str, added))}" if added else ""))
+    sys.exit("not put on the PDF, correct these and give only them again:\n  " + "\n  ".join(wrong) if wrong else 0)
+
+if a.what: a.what[0] == "done" or sys.exit(f"unknown command {a.what[0]!r}")
 if a.what[:1] == ["done"]:
     note, ids = a.what[1], a.what[2:]
     pages = {int(q[5:]) for q in ids if q.startswith("page:")}
@@ -81,22 +108,34 @@ class Sheets:
         if not sheets: print("no picture is needed")
 
 
-def new(m): return a.again or bool(a.pages) or shown.get(f"{note}/{m['id']}") != state(m)
+def quiet(m): return m.get("by") == "claude" and waits(m)     # a comment of the review that the user has not decided yet
 
 
-def state(m): return hashlib.sha1(json.dumps([m.get(k) for k in ("version", "points", "x", "y", "text")]).encode()).hexdigest()[:12]
+def new(m): return a.again or bool(a.pages) or not quiet(m) and shown.get(f"{note}/{m['id']}") != state(m)
 
 
-out = Path(a.out) if a.out else store.cache / "marks"; out.mkdir(parents=True, exist_ok=True); font = bold(26); total = 0; order = []
+def state(m):
+    said = [q["text"] for q in m.get("talk", []) if q["who"] == "user"] + ([m["verdict"]] if m.get("verdict") else [])
+    return hashlib.sha1(json.dumps([m.get(k) for k in ("version", "points", "x", "y", "text")] + ([said] if said else [])).encode()).hexdigest()[:12]
+
+
+def talk(m):
+    """What was said about a mark after it was made."""
+    for q in m.get("talk", []): print(f"     {'you asked' if q['who'] == 'claude' else 'THE USER ANSWERED'}: {q['text']!r}")
+    if m.get("by") == "claude": print("     " + ("THE USER ACCEPTED IT: do what it says" if m.get("verdict") == "accepted" else "not decided by the user yet, so do nothing" if waits(m) else "THE USER REPLIED but has not accepted it"))
+
+
+if not a.pages and running(a.project): server({"op": "unsend", "what": "marks"})      # the marks are read now, so a request that still waits is fulfilled
+out = Path(a.out) if a.out else store.cache / "marks"; out.mkdir(parents=True, exist_ok=True); font = bold(26); total = undecided = 0; order = []
 sheets = Sheets(font); drawn = {}; rest = []
 for note, q in store.notes.items():
-    marks = [m for m in store.load(note)["marks"] if m["status"] == "open"]; total += len(marks)
+    marks = [m for m in store.load(note)["marks"] if m["status"] == "open"]; total += len(marks); undecided += sum(map(quiet, marks))
     try: now = store.latest(note)
     except FileNotFoundError: now = None
     for vid, page in sorted({(m["version"], m["page"]) for m in marks}, key=lambda t: (t[1], t[0])):
         here = sorted((m for m in marks if (m["version"], m["page"]) == (vid, page)), key=lambda m: m["created"])
         if a.pages and page not in a.pages: continue
-        rest += [f"{note} page {page}" for m in here if not new(m)]
+        rest += [f"{note} page {page}" for m in here if not new(m) and not quiet(m)]
         if not any(map(new, here)): continue               # everything on this page was read before
         hashes = [p["hash"] for p in now.pages] if now else []; said = page
         try: v = store.version(note, vid)
@@ -120,11 +159,13 @@ for note, q in store.notes.items():
             if v or m["type"] == "text": drawn[f"{note}/{m['id']}"] = state(m)
             if m["type"] == "text":
                 X, Y = m["x"] * W, above + m["y"] * H      # marks that were read before are drawn too, but not listed
-                d.ellipse((X - 20, Y - 20, X + 20, Y + 20), fill=(162, 28, 175, 235)); d.text((X, Y), str(m["n"]), font=font, fill="white", anchor="mm")
+                d.ellipse((X - 20, Y - 20, X + 20, Y + 20), fill=(11, 99, 181, 235) if m.get("by") else (162, 28, 175, 235)); d.text((X, Y), str(m["n"]), font=font, fill="white", anchor="mm")
                 if not new(m): continue
                 y = m["y"]; line = words(v, page, (0, y - .004, 1, y + .004)) or words(v, page, (0, y - .015, 1, y + .015))
-                order.append((m["created"], f"comment {m['n']}, {note} page {page}: {m['text'][:60]!r}"))
-                print(f"  comment {m['n']}, written {when(m)}: {m['text']!r}\n     at x={m['x']:.2f} y={y:.2f}, on the line: {line}")
+                who = "YOUR comment" if m.get("by") else "comment"
+                if m.get("by") and m.get("boxes") and v: line = " ".join(words(v, page, (b[0], b[1] + .002, b[2], b[3] - .002)) for b in m["boxes"])
+                order.append((m["created"], f"{who} {m['n']}, {note} page {page}: {m['text'][:60]!r}"))
+                print(f"  {who} {m['n']}, written {when(m)}: {m['text']!r}\n     at x={m['x']:.2f} y={y:.2f}, on the line: {line}"); talk(m)
                 if v and not line: boxes.append((X, Y, X, Y))      # no words there, such as on a figure
                 continue
             pts = [(x * W, above + y * H) for x, y in m["points"]]
@@ -141,11 +182,12 @@ for note, q in store.notes.items():
             top = .014 if g[0]["type"] == "pen" and y1 - y0 < .015 else 0     # a flat line underlines the words above it
             under = words(v, page, (x0, y0 - top, x1, y1)); under = under if len(under) < 700 else under[:700] + " ..."
             print(f"  {kind} ({len(g)} strokes), made {when(g[0])}, x {x0:.2f} to {x1:.2f}, y {y0:.2f} to {y1:.2f}, ids {' '.join(m['id'] for m in g)}\n     words {'above' if top else 'inside'}: {under}")
+            for m in g: talk(m)
         if not v: continue
         whole = said in a.pages
         if v and (whole or boxes): sheets.add(f"{note}, page {said}", Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB"), [] if whole else boxes)
 if len(order) > 1:
     print("\nIn the order in which they were made:")
     for k, (t, text) in enumerate(sorted(order), 1): print(f"  {k}. {when({'created': t})}  {text}")
-print(f"\n{total} open marks" + (f", {len(rest)} of them read before and not listed ({', '.join(dict.fromkeys(rest))}); --again lists them" if rest else "")); sheets.save(out)
+print(f"\n{total - undecided} open marks" + (f" and {undecided} comments of your review that the user has not decided yet" if undecided else "") + (f", {len(rest)} of them read before and not listed ({', '.join(dict.fromkeys(rest))}); --again lists them" if rest else "")); sheets.save(out)
 known.write_text(json.dumps({**shown, **drawn}), "utf-8")

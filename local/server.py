@@ -5,10 +5,11 @@ Run:   python server.py --project FOLDER        (setup.py prepares the folder an
 FOLDER/comment_page/notes.json lists the PDFs. Marks are stored in FOLDER/comment_page/comments/<note>.json, and the PDF on
 which they were made is kept in comments/versions, so that a rebuilt PDF does not lose them. The page is served to this
 computer only. read_comments.py lists the marks and draws them."""
-import argparse, functools, hashlib, html, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, functools, hashlib, html, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, unicodedata, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from changes import changes
 from links import links
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +50,14 @@ def new_key(notes, stem):
     base, n = key, 2
     while key in notes: key, n = f"{base}_{n}", n + 1
     return key
+
+
+def fold(text): return re.sub(r"[-\u2010\u00ad\s]+", "", unicodedata.normalize("NFKC", text)).lower()
+
+
+def waits(m):
+    """Is it the user's turn, because Claude has asked something or has made a comment that is not decided yet?"""
+    return not m.get("verdict") and (m["talk"][-1]["who"] if m.get("talk") else m.get("by")) == "claude"
 
 
 def port_of(project):
@@ -115,11 +124,11 @@ class Store:
         self.project = Path(project).resolve(); self.base = self.project / "comment_page"
         self.listed, self.known = None, {}
         self.data = self.base / "comments"; self.kept = self.data / "versions"
-        self.kept.mkdir(parents=True, exist_ok=True); self.heard, self.sent = -1e9, False      # when an agent last waited for the button, and if it was pressed
+        self.kept.mkdir(parents=True, exist_ok=True); self.heard, self.asked = -1e9, {}      # when an agent last waited, and what the user has asked for since
         tag = hashlib.sha1(str(self.data).encode()).hexdigest()[:8]
         self.cache = Path(tempfile.gettempdir()) / ("comment_page_" + tag); self.cache.mkdir(exist_ok=True)
         self.lock, self.slots, self.drawing = threading.RLock(), threading.Semaphore(3), {}
-        self.versions, self.current, self.stat = {}, {}, {}
+        self.versions, self.current, self.stat, self.compared = {}, {}, {}, {}
 
     @property
     def notes(self):
@@ -204,11 +213,17 @@ class Store:
 
     def wait(self):
         """An agent asks if the button was pressed."""
-        with self.lock: self.heard = time.monotonic(); sent, self.sent = self.sent, False; return sent
+        with self.lock: self.heard = time.monotonic(); asked, self.asked = self.asked, {}; return asked
 
-    def send(self):
-        """The button was pressed. Without an agent that waits, nothing is kept, so that it does not start much later."""
-        with self.lock: self.sent = self.listening(); return self.sent
+    def send(self, what, about=""):
+        """A button was pressed: "marks", or "review:<note>". It is kept until an agent waits; the page shows that, and the user can take it back."""
+        if what != "marks" and not (what.startswith("review:") and what[7:] in self.notes): raise ValueError("unknown request")
+        with self.lock: self.asked[what] = about[:2000]
+
+    def unsend(self, what):
+        with self.lock: self.asked.pop(what, None)
+
+    def button(self): return {"listening": self.listening(), "sent": "marks" in self.asked, "asked": list(self.asked)}
 
     # the marks
     def load(self, note):
@@ -231,10 +246,82 @@ class Store:
                 else: d["last"] += 1; clean["n"] = d["last"]
             if old: d["marks"][d["marks"].index(old)] = clean
             else: d["marks"].append(clean)
-            keep = self.kept / f"{note}_{clean['version']}.pdf"
-            if not keep.exists() and (note, clean["version"]) in self.versions:
-                shutil.copyfile(self.version(note, clean["version"]).pdf, keep)
-            self.save(note, d); return d["rev"], clean
+            self.keep(note, clean["version"]); self.save(note, d); return d["rev"], clean
+
+    def keep(self, note, vid):
+        """Keeps the PDF on which a mark was made."""
+        copy = self.kept / f"{note}_{vid}.pdf"
+        if not copy.exists() and (note, vid) in self.versions: shutil.copyfile(self.versions[note, vid].pdf, copy)
+
+    def ask(self, note, ids, text):
+        """Claude asks something about open marks. The question appears beside the mark, and it is the user's turn."""
+        if not text.strip(): raise ValueError("the question is empty")
+        with self.lock:
+            d = self.load(note); hit = 0
+            for q in d["marks"]:
+                if q["status"] == "open" and (q["id"] in ids or str(q.get("n")) in ids):
+                    q.setdefault("talk", []).append({"who": "claude", "text": text[:5000], "at": time.time() * 1000}); q.pop("verdict", None); hit += 1
+            if hit: self.save(note, d)
+            return d["rev"], hit
+
+    def answer(self, note, i, text, at, verdict=None):
+        """The user answers a question of Claude, or accepts or dismisses one of its comments."""
+        with self.lock:
+            d = self.load(note); q = next((q for q in d["marks"] if q["id"] == i), None)
+            if not q: raise ValueError("this mark does not exist")
+            if verdict not in (None, "accepted", "dismissed") or (verdict and q.get("by") != "claude"): raise ValueError("bad answer")
+            said = {"who": "user", "text": text[:5000], "at": float(at)}
+            if text.strip() and said not in q.get("talk", []): q.setdefault("talk", []).append(said)      # the page may send it twice
+            if verdict: q["verdict"] = verdict
+            if verdict == "dismissed": q["status"], q["closed"] = "done", time.strftime("%Y-%m-%d %H:%M"); q.pop("reply", None)
+            elif q["status"] == "done": q["status"] = "open"; q.pop("reply", None); q.pop("closed", None)      # it was closed in the meantime
+            self.save(note, d); return d["rev"], q
+
+    def find(self, v, words, page=None):
+        """The one place where these words stand: the page and the boxes of the words."""
+        want = fold(words); hits = []
+        if not want: raise ValueError("no words given")
+        for k, listed in enumerate(v.words, 1):
+            if page and k != page: continue
+            text, owner = "", []
+            for i, w in enumerate(listed): part = fold(w[4]); text += part; owner += [i] * len(part)
+            at = text.find(want)
+            while at >= 0: hits.append((k, sorted(set(owner[at:at + len(want)])))); at = text.find(want, at + 1)
+        where = f" on page {page}" if page else ""
+        if not hits: raise ValueError(f"these words were not found{where}")
+        if len(hits) > 1: raise ValueError(f"these words stand in {len(hits)} places{where} (pages {', '.join(map(str, sorted({h[0] for h in hits})))}); quote more of the sentence")
+        k, which = hits[0]; rows = []
+        for x0, y0, x1, y1, _ in (v.words[k - 1][i] for i in which):
+            if rows and abs(rows[-1][1] - y0) < (y1 - y0) / 2 and -.002 <= x0 - rows[-1][2] < .05: rows[-1][1:] = [min(rows[-1][1], y0), x1, max(rows[-1][3], y1)]
+            else: rows.append([x0, y0, x1, y1])
+        return k, [[round(q, 5) for q in row] for row in rows[:40]]
+
+    def review(self, note, items):
+        """Claude puts its own comments on the current version: [{"words": ..., "page": ..., "text": ...}]; words or page may be left out."""
+        v = self.latest(note); wrong = []; added = []
+        with self.lock:
+            d = self.load(note); self.asked.pop("review:" + note, None)
+            for k, q in enumerate(items, 1):
+                try:
+                    text, page = str(q.get("text") or "").strip(), int(q["page"]) if q.get("page") else None
+                    if not text: raise ValueError("the text is empty")
+                    if page and not 1 <= page <= len(v.pages): raise ValueError(f"there is no page {page}")
+                    if q.get("words"): page, boxes = self.find(v, str(q["words"]), page)
+                    elif page: boxes = []
+                    else: raise ValueError("neither words nor a page given")
+                except (ValueError, TypeError, AttributeError) as err: wrong.append(f"comment {k}: {err}"); continue
+                x = .035 if boxes and max(b[2] for b in boxes) < .53 else .965; y = (boxes[0][1] + boxes[0][3]) / 2 if boxes else .04       # in the margin next to the words
+                while any(m["type"] == "text" and m["status"] == "open" and m["version"] == v.id and m["page"] == page and abs(m["x"] - x) < .03 and abs(m["y"] - y) < .02 for m in d["marks"]) and y < .97: y += .021
+                d["last"] += 1
+                d["marks"].append({"id": secrets.token_hex(6), "type": "text", "by": "claude", "page": page, "version": v.id, "hash": v.pages[page - 1]["hash"], "status": "open",
+                                   "created": time.time() * 1000 + k, "x": x, "y": round(y, 5), "text": text[:20000], "boxes": boxes, "n": d["last"]}); added.append(d["last"])
+            if added: self.keep(note, v.id); self.save(note, d)
+            return d["rev"], added, wrong
+
+    def compare(self, note, before, after):
+        key = note, before, after
+        if key not in self.compared: self.compared[key] = changes(self.version(note, before).words, self.version(note, after).words)
+        return self.compared[key]
 
     def add(self, title, raw):
         """Adds a PDF that was dropped on the page. A copy is kept in comment_page/pdfs, as a browser does not tell where the file is."""
@@ -291,6 +378,12 @@ class Store:
             if m.get("color") in COLORS[m["type"]]: c["color"] = m["color"]
         for k in ("reply", "closed"):
             if m.get(k): c[k] = str(m[k])[:5000]
+        known = old or m         # what Claude has written is taken from the page only if an erased mark comes back
+        if known.get("by") == "claude" and m["type"] == "text":
+            c["by"], c["boxes"] = "claude", [[num(v) for v in b[:4]] for b in known.get("boxes", [])[:40]]
+            if m.get("verdict") in ("accepted", "dismissed"): c["verdict"] = m["verdict"]
+        talk = [{"who": "claude" if q["who"] == "claude" else "user", "text": str(q["text"])[:5000], "at": float(q["at"])} for q in known.get("talk", [])[:500]]
+        if talk: c["talk"] = talk
         return c
 
 
@@ -335,12 +428,14 @@ def make_handler(store, port):
                     try: out.append({"id": k, "title": q["title"], "version": store.latest(k).id, "rev": store.load(k)["rev"]})
                     except FileNotFoundError: out.append({"id": k, "title": q["title"], "version": None, "rev": 0})
                 return self.send(200, {"project": str(store.project), "notes": out, "colors": COLORS})
-            if u.path == "/api/button": return self.send(200, {"listening": store.listening(), "sent": store.sent and store.listening()})
+            if u.path == "/api/button": return self.send(200, store.button())
             if u.path == "/api/note":
                 k = parse_qs(u.query)["id"][0]; v = store.latest(k); d = store.load(k)
                 return self.send(200, {"id": k, "title": store.notes[k]["title"], "version": v.id, "pages": v.pages, "rev": d["rev"], "marks": d["marks"]})
             m = re.fullmatch(r"/links/(\w+)/([0-9a-f]{12})", u.path)
             if m and m[1] in store.notes: return self.send(200, store.version(m[1], m[2]).links)
+            m = re.fullmatch(r"/changes/(\w+)/([0-9a-f]{12})/([0-9a-f]{12})", u.path)
+            if m and m[1] in store.notes: return self.send(200, store.compare(m[1], m[2], m[3]))
             m = re.fullmatch(r"/words/(\w+)/([0-9a-f]{12})", u.path)          # for the search on the page
             if m and m[1] in store.notes:
                 words = [[[round(a, 5), round(b, 5), round(c, 5), round(d, 5), t] for a, b, c, d, t in page] for page in store.version(m[1], m[2]).words]
@@ -357,13 +452,17 @@ def make_handler(store, port):
             if self.path != "/api/op" or size > 5_000_000 or not self.headers.get("Content-Type", "").startswith("application/json"):
                 self.close_connection = True; return self.send(400, {"error": "bad request"})
             q = json.loads(self.rfile.read(size))
-            if q["op"] == "wait": return self.send(200, {"sent": store.wait()})
-            if q["op"] == "send": return self.send(200, {"sent": store.send()})
+            if q["op"] == "wait": asked = store.wait(); return self.send(200, {"sent": "marks" in asked, "asked": asked})
+            if q["op"] == "send": store.send(str(q.get("what", "marks")), str(q.get("about", ""))); return self.send(200, store.button())
+            if q["op"] == "unsend": store.unsend(str(q.get("what", "marks"))); return self.send(200, store.button())
             note = q["note"]; store.notes[note]
             if q["op"] == "put": rev, mark = store.put(note, q["mark"]); return self.send(200, {"rev": rev, "mark": mark})
             if q["op"] == "delete": return self.send(200, {"rev": store.delete(note, set(q["ids"]))})
             if q["op"] == "done":
                 rev, hit = store.done(note, set(map(str, q["ids"])), str(q.get("reply", ""))); return self.send(200, {"rev": rev, "changed": hit})
+            if q["op"] == "answer": rev, mark = store.answer(note, str(q["id"]), str(q.get("text", "")), q["at"], q.get("verdict")); return self.send(200, {"rev": rev, "mark": mark})
+            if q["op"] == "ask": rev, hit = store.ask(note, set(map(str, q["ids"])), str(q["text"])); return self.send(200, {"rev": rev, "changed": hit})
+            if q["op"] == "review": rev, added, wrong = store.review(note, list(q["items"])); return self.send(200, {"rev": rev, "added": added, "wrong": wrong})
             raise ValueError("unknown operation")
     return Handler
 
