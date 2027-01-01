@@ -133,14 +133,15 @@ const shade = m => { const p = palette[m.type] || {}; return p[m.color] || Objec
 let stroke = null, erasing = null, editor = null, stale = false, undo = [];
 
 /* ---------- saving: every change goes into a queue that survives a reload ---------- */
-let queue = [], busy = false;
+let queue = [], busy = false, saving = Promise.resolve();
 try { queue = JSON.parse(localStorage.getItem("queue") || "[]"); } catch {}
 const keep = () => { try { localStorage.setItem("queue", JSON.stringify(queue)); } catch {} };
 let quiet = 0, warned = -1e9;                       // a warning about a file stays for a while
 const say = (text, bad) => { $("#status").textContent = text; $("#status").classList.toggle("bad", !!bad); clearTimeout(quiet); if (!bad) quiet = setTimeout(() => say(""), 2500); };
 function push(op) { queue.push(op); keep(); flush(); }
-async function flush() {
-  if (busy || !queue.length) return;
+/* While the queue is being saved, a second call waits for the same run, which also takes what was added in the meantime. */
+function flush() { if (!busy && queue.length) saving = save(); return saving; }
+async function save() {
   busy = true;
   let refused = false;
   try {
@@ -539,7 +540,7 @@ addEventListener("drop", e => { if (!carries(e)) return; e.preventDefault(); $("
 /* The button wakes an agent that runs wait.py. The dot is green while one waits. */
 let listening = false, sent = false;
 function sendButton() {
-  const open = [...marks.values()].filter(m => m.status !== "done").length, b = $("#send"); b.className = listening ? "on" : ""; b.disabled = sent || !open;
+  const open = [...marks.values()].some(m => m.status !== "done") || !!desk.querySelector(".editor textarea")?.value.trim(), b = $("#send"); b.className = listening ? "on" : ""; b.disabled = sent || !open;
   b.title = sent ? "Sent, Claude has not started yet" : !open ? "Draw or comment first" : listening ? "Claude is waiting for your marks" : "Claude is not waiting; write \"look\" in the chat instead";
 }
 async function askButton() {
@@ -558,6 +559,8 @@ $("#send").onclick = async () => {
   sendButton();
 };
 setInterval(askButton, 1500); askButton();
+/* The button follows the marks at once: the list is made anew with every change of them, and a comment counts while it is typed. */
+new MutationObserver(sendButton).observe(list, {childList: true}); desk.addEventListener("input", sendButton);
 
 /* ---------- controls ---------- */
 function pick(t) { shut(); tool = t; document.querySelectorAll("[data-tool]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === t));
