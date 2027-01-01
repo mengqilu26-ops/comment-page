@@ -2,12 +2,14 @@
 
 python comment_page.py build paper.pdf supplement.pdf=Supplement        makes the page: site/index.html and site/pages/*.png
 python comment_page.py build paper.pdf --single                         makes the page as one file: site/index.html
-python comment_page.py marks FILES --out pictures                       lists the open marks and draws them on their pages
+python comment_page.py marks FILES --out pictures                       lists the marks that were not read before and draws them on as few pictures as possible
+python comment_page.py marks FILES --out pictures --again               lists all open marks, also those that were read before
+python comment_page.py marks FILES --out pictures --pages 3 7           all open marks on these pages, with a picture of each whole page
 python comment_page.py close FILES 3 5 page:7 --reply "..."          prints the document that closes these marks
 
 FILES are the saved documents of the collections "marks" and "closed" (JSON, JSON lines, or folders of such files; for close, separated by a comma).
 comment_page.html must lie next to this program. The PDF of every version is kept in versions/, so that marks made on an earlier
-version can still be drawn. Needs Pillow and the poppler tools pdftotext and pdftoppm (Linux: apt-get install poppler-utils)."""
+version can still be drawn. Needs Pillow and the poppler tools pdftotext, pdftoppm and pdfinfo (Linux: apt-get install poppler-utils)."""
 import argparse, base64, hashlib, html, json, re, shutil, subprocess, sys, tempfile, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,13 +30,21 @@ def run(*args):
     except FileNotFoundError: sys.exit(f"{args[0]} is missing: install the poppler tools (Linux: apt-get install poppler-utils)")
 
 
+def turned(pdf):
+    """The numbers of the pages that are shown on their side, such as those of pdflscape. pdftotext gives the size of a page before
+    it is turned, but the places of its words after that."""
+    out = run(tool("pdfinfo"), "-f", "1", "-l", "99999", str(pdf)).decode("utf-8", "replace")
+    return {int(n) for n, turn in re.findall(r"^Page\s+(\d+) rot:\s+(-?\d+)", out, re.M) if int(turn) % 180}
+
+
 class Version:
     """One state of a PDF: its pages, their sizes, their words, and a fingerprint of the text of every page."""
     def __init__(self, pdf):
         self.pdf, self.pages, self.words = pdf, [], []
-        text = run(tool("pdftotext"), "-bbox", "-enc", "UTF-8", str(pdf), "-").decode("utf-8", "replace")
+        text = run(tool("pdftotext"), "-bbox", "-enc", "UTF-8", str(pdf), "-").decode("utf-8", "replace"); side = turned(pdf)
         for m in re.finditer(r'<page width="([\d.]+)" height="([\d.]+)">(.*?)</page>', text, re.S):
             w, h = float(m[1]), float(m[2])
+            if len(self.pages) + 1 in side: w, h = h, w
             words = [(float(a) / w, float(b) / h, float(c) / w, float(d) / h, html.unescape(t)) for a, b, c, d, t in
                      re.findall(r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">(.*?)</word>', m[3])]
             key = "|".join("%.3f %.3f %s" % (q[0], q[1], q[4]) for q in words if 0.065 < q[1] < 0.93)      # without the page number
@@ -120,12 +130,49 @@ def font(size):
     return ImageFont.load_default()
 
 
+class Sheets:
+    """Puts the marked parts of the pages under each other, so that many marks need only one or two pictures."""
+    def __init__(self, font): self.font, self.parts = font, []
+
+    def add(self, label, im, boxes):
+        """Cuts out the part around the boxes (in pixels); without boxes the whole page is used."""
+        W, H = im.size
+        if boxes:
+            x0, y0, x1, y1 = (pick(q) for pick, q in zip((min, min, max, max), zip(*boxes)))
+            x0, y0, x1, y1 = x0 - 130, y0 - 100, x1 + 130, y1 + 100; more = max(0, 700 - (x1 - x0)) / 2
+            im = im.crop((int(max(0, x0 - more)), int(max(0, y0)), int(min(W, x1 + more)), int(min(H, y1))))
+        self.parts.append((label, im))
+
+    def save(self, out):
+        from PIL import Image, ImageDraw
+        for old in out.glob("marks_*.png"): old.unlink()   # the pictures of the last time are not needed any more
+        sheets = []
+        for label, im in self.parts:
+            tall = im.height + 40
+            if not sheets or sum(q.height + 40 for _, q in sheets[-1]) + tall > 1560: sheets.append([])
+            sheets[-1].append((label, im))
+        for k, parts in enumerate(sheets, 1):
+            sheet = Image.new("RGB", (max(q.width for _, q in parts), sum(q.height + 40 for _, q in parts)), (40, 50, 60)); d = ImageDraw.Draw(sheet); y = 0
+            for label, im in parts: d.text((10, y + 5), label, font=self.font, fill="white"); sheet.paste(im, (0, y + 40)); y += im.height + 40
+            sheet.thumbnail((1560, 1560)); pic = out / f"marks_{k}.png"; sheet.save(pic); print(f"picture {k} of {len(sheets)}: {pic}")
+        if not sheets: print("no picture is needed")
+
+
+def state(m): return hashlib.sha1(json.dumps([m.get(k) for k in ("version", "points", "x", "y", "text", "reopened")]).encode()).hexdigest()[:12]
+
+
 def show(a):
     from PIL import Image, ImageDraw
-    out = Path(a.out); out.mkdir(parents=True, exist_ok=True); marks = [m for m in read(a.files) if m["status"] == "open"]; order = []; f = font(26)
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True); marks = [m for m in read(a.files) if m["status"] == "open"]; order = []; f = font(26); sheets = Sheets(f); rest = []
+    known = Path(a.versions) / "read.json"; shown = json.loads(known.read_text("utf-8")) if known.exists() else {}; given = {}
+    new = lambda m: a.again or bool(a.pages) or shown.get(m["id"]) != state(m)
     print("times are UTC, now it is", when(time.time() * 1000))
     for note, vid, page in sorted({(m["note"], m["version"], m["page"]) for m in marks}, key=lambda t: (t[0], t[2], t[1])):
         here = [m for m in marks if (m["note"], m["version"], m["page"]) == (note, vid, page)]
+        if a.pages and page not in a.pages: continue
+        rest += [f"{note} page {page}" for m in here if not new(m)]
+        if not any(map(new, here)): continue               # everything on this page was read before
+        given.update({m["id"]: state(m) for m in here})
         pdf = Path(a.versions) / f"{note}_{vid}.pdf"; v = Version(pdf) if pdf.exists() else None; print(f"\n== {note}, page {page}, version {vid}")
         lines = [m for m in here if m["type"] != "text"]; ys = [y for m in lines for _, y in m["points"]]; above = 0
         if v:
@@ -140,18 +187,22 @@ def show(a):
                     if side == "above": above = H + gap
                     print(f"  (a line runs on to page {other}; the picture shows both pages)")
             layer = Image.new("RGBA", im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
-        groups = []                                        # strokes that follow each other within eight seconds belong together
+        groups = []; boxes = []                            # strokes that follow each other within eight seconds belong together
         for m in here:
             if m["type"] == "text":
+                if v: X, Y = m["x"] * W, above + m["y"] * H; d.ellipse((X - 20, Y - 20, X + 20, Y + 20), fill=(162, 28, 175, 235)); t = str(m["n"]); b = d.textbbox((0, 0), t, font=f); d.text((X - (b[0] + b[2]) / 2, Y - (b[1] + b[3]) / 2), t, font=f, fill="white")
+                if not new(m): continue                    # marks that were read before are drawn too, but not listed
                 y = m["y"]; line = words(v, page, (0, y - .004, 1, y + .004)) or words(v, page, (0, y - .015, 1, y + .015))
                 order.append((m["created"], f"comment {m['n']}, {note} page {page}: {m['text'][:60]!r}"))
                 print(f"  comment {m['n']}, written {when(m['created'])}: {m['text']!r}\n     at x={m['x']:.2f} y={y:.2f}, on the line: {line}")
-                if v: X, Y = m["x"] * W, above + y * H; d.ellipse((X - 20, Y - 20, X + 20, Y + 20), fill=(162, 28, 175, 235)); t = str(m["n"]); b = d.textbbox((0, 0), t, font=f); d.text((X - (b[0] + b[2]) / 2, Y - (b[1] + b[3]) / 2), t, font=f, fill="white")
+                if v and not line: boxes.append((m["x"] * W, above + y * H) * 2)      # no words there, such as on a figure
                 continue
             if v:
                 pts = [(x * W, above + y * H) for x, y in m["points"]]; col = tuple(bytes.fromhex(COLORS[m["type"]][color(m)][1:])) + (255 if m["type"] == "pen" else 110,); wid = 5 if m["type"] == "pen" else 31
+                xs, ys = zip(*pts); boxes += [(min(xs), min(ys), max(xs), max(ys))] if new(m) else []
                 if len(pts) > 1: d.line(pts, fill=col, width=wid, joint="curve")
                 else: d.ellipse((pts[0][0] - wid / 2, pts[0][1] - wid / 2, pts[0][0] + wid / 2, pts[0][1] + wid / 2), fill=col)
+            if not new(m): continue
             if groups and (groups[-1][0]["type"], color(groups[-1][0])) == (m["type"], color(m)) and m["created"] - groups[-1][-1]["created"] < 8000: groups[-1].append(m)
             else: groups.append([m])
         for g in groups:
@@ -159,11 +210,12 @@ def show(a):
             kind = f"{color(g[0])} " + ("drawing" if g[0]["type"] == "pen" else "highlight"); order.append((g[0]["created"], f"{kind}, {note} page {page}"))
             top = .014 if g[0]["type"] == "pen" and y1 - y0 < .015 else 0     # a flat line underlines the words above it
             print(f"  {kind} ({len(g)} strokes), made {when(g[0]['created'])}, x {x0:.2f} to {x1:.2f}, y {y0:.2f} to {y1:.2f}, ids {' '.join(m['id'] for m in g)}\n     words {'above' if top else 'inside'}: {words(v, page, (x0, y0 - top, x1, y1))[:700]}")
-        if v: pic = out / f"{note}_p{page:02d}_{vid[:4]}.png"; Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB").save(pic); print("  picture:", pic)
+        if v and (page in a.pages or boxes): sheets.add(f"{note}, page {page}", Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB"), [] if page in a.pages else boxes)
     if len(order) > 1:
         print("\nIn the order in which they were made:")
         for k, (t, text) in enumerate(sorted(order), 1): print(f"  {k}. {when(t)}  {text}")
-    print(f"\n{len(marks)} open marks")
+    print(f"\n{len(marks)} open marks" + (f", {len(rest)} of them read before and not listed ({', '.join(dict.fromkeys(rest))}); --again lists them" if rest else "")); sheets.save(out)
+    if given: known.parent.mkdir(exist_ok=True); known.write_text(json.dumps({**shown, **given}), "utf-8")
 
 
 def close(a):
@@ -352,7 +404,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument("--versions", default="versions"); todo = ap.add_subparsers(dest="todo", required=True)
     b = todo.add_parser("build"); b.add_argument("files", nargs="+"); b.add_argument("--title"); b.add_argument("--site", default="site"); b.add_argument("--single", action="store_true")
-    m = todo.add_parser("marks"); m.add_argument("files", nargs="+"); m.add_argument("--out", default="pictures")
+    m = todo.add_parser("marks"); m.add_argument("files", nargs="+"); m.add_argument("--out", default="pictures"); m.add_argument("--pages", nargs="+", type=int, default=[]); m.add_argument("--again", action="store_true")
     c = todo.add_parser("close"); c.add_argument("files"); c.add_argument("which", nargs="+"); c.add_argument("--note"); c.add_argument("--reply", default="")
     a = ap.parse_args()
     if a.todo == "close": a.files = a.files.split(",")

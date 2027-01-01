@@ -1,0 +1,8 @@
+{
+  "name": "comment-page",
+  "owner": { "name": "mengqilu26-ops", "url": "https://github.com/mengqilu26-ops" },
+  "description": "Comment on a PDF and let Claude read the marks.",
+  "plugins": [
+    { "name": "comment-page", "source": "./", "description": "Draw and comment on a PDF in the browser, and let Claude read the marks and change the LaTeX source." }
+  ]
+}

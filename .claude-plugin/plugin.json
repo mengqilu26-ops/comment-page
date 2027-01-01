@@ -1,0 +1,10 @@
+{
+  "name": "comment-page",
+  "description": "Draw, highlight and write comments on a PDF in the browser, then let Claude read the marks and change the LaTeX source.",
+  "author": { "name": "mengqilu26-ops", "url": "https://github.com/mengqilu26-ops" },
+  "homepage": "https://github.com/mengqilu26-ops/comment-page",
+  "repository": "https://github.com/mengqilu26-ops/comment-page",
+  "license": "MIT",
+  "keywords": ["pdf", "latex", "annotation", "comments", "paper"],
+  "skills": ["./local"]
+}

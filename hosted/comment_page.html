@@ -81,6 +81,7 @@ button[aria-pressed=true]{background:var(--soft)!important;border-color:var(--ma
 #found{min-width:58px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .hit{position:absolute;z-index:1;background:rgba(255,170,0,.33);border-radius:2px;pointer-events:none;mix-blend-mode:multiply}
 .hit.now{background:rgba(255,110,0,.55);box-shadow:0 0 0 2px rgba(255,110,0,.75)}
+.empty{margin:20vh auto 0;max-width:420px;text-align:center;color:var(--muted);font-size:16px}
 details{margin-top:14px}
 summary{cursor:pointer;font-weight:600}
 @media (max-width:820px){
@@ -141,7 +142,8 @@ async function act(q) {
   m.note = q.note; for (const k of ["status", "reply", "closed"]) delete m[k];
   if (old && state(old).status === "done") m.reopened = Date.now(); else if (old && old.reopened) m.reopened = old.reopened;
   if (m.type === "text") { m.text = m.text.slice(0, 20000);
-    m.n = old ? old.n : 1 + Math.max(0, +memo.get("last-" + q.note) || 0, ...[...stored.values()].filter(p => p.type === "text" && p.note === q.note).map(p => p.n)); memo.set("last-" + q.note, Math.max(m.n, +memo.get("last-" + q.note) || 0)); }
+    const taken = n => [...stored.values()].some(p => p.type === "text" && p.note === q.note && p.n === n);
+    m.n = old ? old.n : Number.isInteger(m.n) && m.n > 0 && !taken(m.n) ? m.n : 1 + Math.max(0, +memo.get("last-" + q.note) || 0, ...[...stored.values()].filter(p => p.type === "text" && p.note === q.note).map(p => p.n)); memo.set("last-" + q.note, Math.max(m.n, +memo.get("last-" + q.note) || 0)); }
   else while (m.points.length > 8000) m.points = m.points.filter((_, i) => i % 2 === 0 || i === m.points.length - 1);   // a document may hold 256 KB
   stored.set(m.id, m); const rev = ++revision;
   try { await db.doc("marks/" + m.id).set(m); } catch (e) { if (old) stored.set(m.id, old); else stored.delete(m.id); throw e; }
@@ -176,7 +178,7 @@ async function api(path, init) {
 let queue = [], busy = false;
 try { queue = JSON.parse(memo.get("queue") || "[]"); } catch {}
 const keep = () => memo.set("queue", JSON.stringify(queue));
-let quiet = 0;
+let quiet = 0, warned = -1e9;                       // a warning about a file stays for a while
 const say = (text, bad) => { $("#status").textContent = text; $("#status").classList.toggle("bad", !!bad); clearTimeout(quiet); if (!bad) quiet = setTimeout(() => say(""), 2500); };
 function push(op) { queue.push(op); keep(); flush(); }
 async function flush() {
@@ -195,7 +197,7 @@ async function flush() {
         if (j.rev !== rev + 1) stale = true;
         rev = j.rev;
         const m = j.mark && marks.get(j.mark.id);
-        if (m && m.n == null && j.mark.n != null) { m.n = j.mark.n; draw(); }
+        if (m && j.mark.n != null && m.n !== j.mark.n) { m.n = j.mark.n; draw(); }
       }
     }
     say(refused ? "A mark could not be saved" : "Saved", refused);
@@ -223,7 +225,7 @@ async function poll() {
   try {
     const s = (await (await api("/api/state")).json()).notes.find(n => n.id === note);
     if (trouble) return say(trouble, true);
-    if ($("#status").classList.contains("bad")) say("");
+    if ($("#status").classList.contains("bad") && performance.now() - warned > 8000) say("");
     if (!s || !s.version || !idle()) return;
     if (s.version !== info.version) { await load(note, anchor); say("New version shown"); }
     else if (s.rev !== rev || stale) await load(note);
@@ -560,7 +562,7 @@ $("#undo").onclick = back; $("#back").onclick = goBack;
 $("#plus").onclick = () => { zoom = Math.min(3, zoom * 1.2); size(); }; $("#minus").onclick = () => { zoom = Math.max(.4, zoom / 1.2); size(); }; $("#fit").onclick = () => { zoom = 1; size(); };
 $("#page").onchange = e => { const k = parseInt(e.target.value, 10); e.target.blur(); if (k >= 1) go({k: Math.min(k, sheets.length) - 1, part: 0}); pageNumber(); };
 $("#toggle").onclick = () => { list.hidden = !list.hidden; $("#toggle").setAttribute("aria-pressed", !list.hidden); placeSearch(); size(); };
-$("#note").onchange = async e => { shut(); await load(e.target.value, lastSpot(e.target.value)).catch(() => say("This note could not be opened", true)); };
+$("#note").onchange = async e => { shut(); await load(e.target.value, lastSpot(e.target.value)).catch(() => { $("#note").value = note; say("This note could not be opened", true); warned = performance.now(); }); };
 desk.addEventListener("scroll", () => { if (desk.clientWidth !== wide) return; if (Math.abs(desk.scrollTop - set) > 2) { anchor = where(); set = -9; memo.set("spot-" + note, JSON.stringify(anchor)); } pageNumber(); }, {passive: true});
 new ResizeObserver(() => { if (sheets.length && desk.clientWidth > 120 && desk.clientWidth !== wide) size(); }).observe(desk);
 document.addEventListener("keydown", e => {
@@ -582,7 +584,8 @@ document.addEventListener("keydown", e => {
     swatch(); document.title = "Comments: " + DATA.title;
     for (const n of s.notes) { const o = el("option", "", n.title); o.value = n.id; $("#note").append(o); }
     let last = null; last = memo.get("note");
-    const first = s.notes.find(n => n.id === last) || s.notes[0]; $("#note").value = first.id;
+    const first = s.notes.find(n => n.id === last) || s.notes[0]; if (!first) return desk.append(el("p", "empty", "Drop a PDF here, or choose one with the folder button at the top."));
+    $("#note").value = first.id;
     await load(first.id, lastSpot(first.id)); if (marks.size && innerWidth > 1000) $("#toggle").click(); flush();
   } catch { say("The note could not be opened", true); }
 })();
