@@ -381,17 +381,22 @@ function line(points, ratio) {
 const last = m => m.talk && m.talk.length ? m.talk[m.talk.length - 1].who : m.by;
 const waits = m => m.status !== "done" && !m.verdict && last(m) === "claude";         // it is the user's turn
 const corner = m => m.type === "text" ? [m.x, m.y] : [Math.min(.98, Math.max(...m.points.map(p => p[0])) + .012), Math.max(.01, Math.min(...m.points.map(p => p[1])))];
+/* A question about several marks, such as the strokes of a handwritten word, is one question: it has one sign, one entry in the list and one answer. */
+const mates = (m, all) => m.by || !m.talk || !m.talk.length ? [m] : all.filter(q => q === m || !q.by && q.talk && q.talk.length === m.talk.length && q.talk.every((t, i) => t.who === m.talk[i].who && t.text === m.talk[i].text && Math.abs(t.at - m.talk[i].at) < 2000));
+const lead = all => all.find(m => m.type === "text") || all[0];
+const spotOf = (m, all) => { if (m.type === "text") return corner(m); const k = place(m).k, c = all.filter(q => q.type !== "text" && place(q).k === k).map(corner); return [Math.max(...c.map(q => q[0])), Math.min(...c.map(q => q[1]))]; };
 const title = m => m.by ? `Claude's comment ${m.n ?? ""}` : m.type === "text" ? `Comment ${m.n ?? ""}` : m.type === "pen" ? "Drawing" : "Highlight";
 const open = () => [...marks.values()].filter(m => m.status !== "done").sort((a, b) => a.created - b.created);
 function draw() {
   for (const s of sheets) { s.svg.replaceChildren(); s.pins.forEach(p => p.remove()); s.pins = []; }
-  for (const m of open()) {
+  const live = open();
+  for (const m of live) {
     const {k, old} = place(m), s = sheets[k]; if (!s) continue;
-    const talk = m.by || (m.talk && m.talk.length);
-    if (m.type === "text" || talk) {
-      const ask = waits(m), pin = el("button", "pin" + (old ? " old" : "") + (m.by ? " claude" : "") + (ask && !m.by ? " asks" : ""), (m.type !== "text" ? "" : m.n == null ? "•" : m.n) + (m.verdict === "accepted" ? "✓" : ask && !m.by || m.type !== "text" ? "?" : "")), [x, y] = corner(m); pin.dataset.id = m.id;
+    const talk = m.by || (m.talk && m.talk.length), same = mates(m, live), first = lead(same) === m;
+    if (m.type === "text" || talk && first) {
+      const ask = waits(m) && first, pin = el("button", "pin" + (old ? " old" : "") + (m.by ? " claude" : "") + (ask && !m.by ? " asks" : ""), (m.type !== "text" ? "" : m.n == null ? "•" : m.n) + (m.verdict === "accepted" ? "✓" : ask && !m.by || m.type !== "text" ? "?" : "")), [x, y] = spotOf(m, same); pin.dataset.id = m.id;
       pin.style.left = 100 * x + "%"; pin.style.top = 100 * y + "%"; pin.title = m.by || !talk ? m.text : m.talk[m.talk.length - 1].text; pin.setAttribute("aria-label", title(m).trim() + (ask && !m.by ? ", Claude asks" : ""));
-      pin.onclick = e => { e.stopPropagation(); tool === "erase" ? erase([m.id]) : talk ? discuss(m, s) : edit(m, s); };
+      pin.onclick = e => { e.stopPropagation(); tool === "erase" ? erase(m.type === "text" ? [m.id] : same.map(q => q.id)) : talk ? discuss(m, s) : edit(m, s); };
       s.box.append(pin); s.pins.push(pin);
       if (!old) for (const [x0, y0, x1, y1] of m.boxes || []) { const d = el("div", "noted"); d.style.cssText = `left:${100 * x0}%;top:${100 * y0}%;width:${100 * (x1 - x0)}%;height:${100 * (y1 - y0)}%`; s.box.append(d); s.pins.push(d); }
     }
@@ -404,7 +409,7 @@ function draw() {
 function panel() {
   const live = open(), groups = [];
   const collect = all => { const out = [], ink = new Map();
-    for (const m of all) { if (m.type === "text" || m.talk) { out.push({m, k: place(m).k, y: corner(m)[1]}); continue; }
+    for (const m of all) { if (m.type === "text" || m.talk) { const same = mates(m, all); if (m.type === "text" || lead(same) === m) out.push({m, same: m.type === "text" ? [m] : same, k: place(m).k, y: spotOf(m, same)[1]}); continue; }
       const k = place(m).k, key = k + (m.reply || ""); if (!ink.has(key)) { const g = {k, y: Math.min(...m.points.map(p => p[1])), ink: [], reply: m.reply}; ink.set(key, g); out.push(g); } ink.get(key).ink.push(m); }
     return out.sort((a, b) => a.k - b.k || a.y - b.y); };
   const kind = ink => ink.every(m => m.type === "pen") ? "Drawing" : ink.every(m => m.type === "highlight") ? "Highlight" : "Drawing and highlight";
@@ -417,7 +422,7 @@ function panel() {
     b.onclick = () => { go({k: g.k, part: Math.max(0, g.y - 0.15)}); if (!done && g.m && (g.m.by || g.m.talk) && sheets[g.k]) discuss(g.m, sheets[g.k]); };
     box.append(b);
     if (done) { if (g.reply || (g.m && g.m.reply)) box.append(el("div", "reply", g.reply || g.m.reply));
-      const again = el("button", "again", "Open again"); again.onclick = () => { for (const m of g.m ? [g.m] : g.ink) { m.status = "open"; delete m.reply; delete m.closed; delete m.verdict; put(m); } draw(); }; box.append(again); }
+      const again = el("button", "again", "Open again"); again.onclick = () => { for (const m of g.same || g.ink) { m.status = "open"; delete m.reply; delete m.closed; delete m.verdict; put(m); } draw(); }; box.append(again); }
     return box; };
   const now = collect(live), past = collect([...marks.values()].filter(m => m.status === "done"));
   list.replaceChildren(el("h2", "", "Marks"));
@@ -452,7 +457,7 @@ function edit(m, s) {
 /* The question of Claude about a mark, or a comment of its own, with a field for the answer. An answer that was typed is kept, as a comment is. */
 function discuss(m, s) {
   shut();
-  const box = el("div", "editor"), area = el("textarea", "talk"), row = el("div"), [x, y] = corner(m);
+  const box = el("div", "editor"), area = el("textarea", "talk"), row = el("div"), [x, y] = spotOf(m, mates(m, open()));
   const button = (name, act, cls) => { const b = el("button", cls || "", name); b.onclick = act; row.append(b); };
   const finish = verdict => { const t = area.value.trim(); editor = null; box.remove(); if (t || verdict) reply(m, t, verdict); draw(); };
   box.append(el("div", "head" + (m.by ? " claude" : ""), title(m))); if (m.text) box.append(el("div", "said", m.text));
@@ -468,9 +473,12 @@ function discuss(m, s) {
   editor = () => finish(); area.focus({preventScroll: true});
 }
 function reply(m, text, verdict) {
-  const at = Date.now(); if (text) m.talk = [...(m.talk || []), {who: "user", text, at}];
-  if (verdict) m.verdict = verdict; if (verdict === "dismissed") m.status = "done";
-  push({op: "answer", note, id: m.id, text, at, ...(verdict && {verdict})});
+  const at = Date.now();
+  for (const q of new Set([m, ...mates(m, open())])) {
+    if (text) q.talk = [...(q.talk || []), {who: "user", text, at}];
+    if (verdict) q.verdict = verdict; if (verdict === "dismissed") q.status = "done";
+    push({op: "answer", note, id: q.id, text, at, ...(verdict && {verdict})});
+  }
 }
 const shut = () => { if (editor) editor(); };
 

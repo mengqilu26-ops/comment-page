@@ -182,7 +182,7 @@ for note, q in store.notes.items():
             top = .014 if g[0]["type"] == "pen" and y1 - y0 < .015 else 0     # a flat line underlines the words above it
             under = words(v, page, (x0, y0 - top, x1, y1)); under = under if len(under) < 700 else under[:700] + " ..."
             print(f"  {kind} ({len(g)} strokes), made {when(g[0])}, x {x0:.2f} to {x1:.2f}, y {y0:.2f} to {y1:.2f}, ids {' '.join(m['id'] for m in g)}\n     words {'above' if top else 'inside'}: {under}")
-            for m in g: talk(m)
+            for m in {tuple((q['who'], q['text']) for q in m.get('talk', [])): m for m in g}.values(): talk(m)     # one question about several strokes is shown once
         if not v: continue
         whole = said in a.pages
         if v and (whole or boxes): sheets.add(f"{note}, page {said}", Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB"), [] if whole else boxes)
