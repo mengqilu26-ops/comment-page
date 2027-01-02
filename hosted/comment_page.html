@@ -13,12 +13,16 @@ body{display:flex;flex-direction:column;font:14px/1.45 "Segoe UI",system-ui,sans
 button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--focus);outline-offset:1px}
-/* The bar is always one line: the tools are icons, search and colors open under it, and in a very narrow window it scrolls sideways. */
+/* The bar is always one line: the tools are icons, search and colors open under it, and what does not fit moves into the menu More. */
 header{display:flex;align-items:center;gap:6px;padding:4px 8px;background:var(--bar);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
 header>*{flex:none}
 header select,header button,#page,.float button,.float input{height:32px;border:1px solid var(--line);border-radius:6px;background:#fff;padding:0 7px}
 header button{display:flex;align-items:center;justify-content:center;gap:5px;min-width:32px;white-space:nowrap}
 header button[hidden]{display:none}
+#rest{right:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 12px)}
+#rest button{display:flex;align-items:center;justify-content:center;min-width:32px}
+#rest svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:480px){header{gap:4px;padding:4px}header button{min-width:28px;padding:0 5px}}
 header button:hover,.float button:hover{background:#f1f4f7}
 #note{flex:0 1 auto;min-width:56px;max-width:190px;text-overflow:ellipsis}
 .float{position:absolute;top:4px;z-index:6;display:flex;gap:4px;padding:6px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(20,30,40,.25)}
@@ -115,8 +119,10 @@ summary{cursor:pointer;font-weight:600}
   <button id="back" title="Back to where you clicked the link (Alt+Left)" hidden>Back</button>
   <button id="seek" aria-label="Search" title="Search the text (Ctrl+F)" aria-expanded="false"><svg viewBox="0 0 20 20"><path d="M9 3a6 6 0 1 0 0 12A6 6 0 0 0 9 3zM13.500 13.500L18 18"/></svg></button>
   <button id="toggle" aria-label="Marks" title="List of the marks" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M8 5h9M8 10h9M8 15h9M3.500 5h.01M3.500 10h.01M3.500 15h.01"/></svg><span id="open"></span></button>
+  <button id="more" aria-label="More" title="More tools" aria-expanded="false" hidden><svg viewBox="0 0 20 20"><path d="M4 10h.01M10 10h.01M16 10h.01" stroke-width="3"/></svg></button>
 </header>
 <div id="main"><div id="desk" tabindex="-1"></div><span id="status" role="status"></span><aside id="list" aria-label="Marks" hidden></aside>
+  <div id="rest" class="float" role="group" aria-label="More tools" hidden></div>
   <div id="colors" class="float" role="group" aria-label="Colors" hidden></div>
   <div id="search" class="float" role="search" hidden><input id="find" type="search" placeholder="Search" aria-label="Search the text" title="Enter: next, Shift+Enter: previous, Esc: close"><span id="found" aria-live="polite"></span><button id="prev" title="Previous (Shift+Enter)" aria-label="Previous match">&#8593;</button><button id="next" title="Next (Enter)" aria-label="Next match">&#8595;</button><button id="leave" title="Close (Esc)" aria-label="Close the search">&times;</button></div>
 </div>
@@ -336,7 +342,7 @@ $("#find").onkeydown = e => { e.stopPropagation(); if (e.isComposing) return;
   if (e.key === "Escape") { e.preventDefault(); closeSearch(); } };
 $("#next").onclick = () => step(1); $("#prev").onclick = () => step(-1);
 function placeSearch() { const box = $("#search"); if (!box.hidden) box.style.right = (list.hidden ? 18 : Math.max(6, Math.min(list.offsetWidth + 10, $("#main").clientWidth - box.offsetWidth - 6))) + "px"; }
-function openSearch() { shut(); closeColors(); $("#search").hidden = false; $("#seek").setAttribute("aria-expanded", "true"); placeSearch(); $("#find").focus(); $("#find").select(); }
+function openSearch() { shut(); closeColors(); closeMore(); $("#search").hidden = false; $("#seek").setAttribute("aria-expanded", "true"); placeSearch(); $("#find").focus(); $("#find").select(); }
 function closeSearch() { clearTimeout(typing); $("#search").hidden = true; $("#seek").setAttribute("aria-expanded", "false"); find(""); $("#find").blur(); }   // the words stay for the next time
 $("#seek").onclick = () => $("#search").hidden ? openSearch() : closeSearch(); $("#leave").onclick = closeSearch;
 
@@ -614,9 +620,25 @@ document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); return back(); }
   if (e.altKey && e.key === "ArrowLeft" && trail.length) { e.preventDefault(); return goBack(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === "Escape") { closeColors(); if (!$("#search").hidden) closeSearch(); }
+  if (e.key === "Escape") { closeMore(); closeColors(); if (!$("#search").hidden) closeSearch(); }
   const t = {v: "move", p: "pen", h: "highlight", c: "text", e: "erase", Escape: "move"}[e.key]; if (t) pick(t);
 });
+/* ---------- the bar: what does not fit moves into the menu More, in this order, and comes back when there is room ---------- */
+const bar = $("header"), rest = $("#rest");
+const folds = ["#review", "#add", "#minus", "#page", "#undo", "#seek", "#toggle"].map($).filter(Boolean).map(b => { const e = b.closest(".group,.count") || b, home = document.createComment(""); e.before(home); return {e, home}; });
+function closeMore() { rest.hidden = true; $("#more").setAttribute("aria-expanded", "false"); }
+function fitBar() {
+  const on = document.activeElement, had = rest.contains(on) || bar.contains(on);
+  for (const f of folds) if (f.home.nextSibling !== f.e) f.home.after(f.e);
+  $("#more").hidden = true;
+  for (const f of folds) { if (bar.scrollWidth <= bar.clientWidth) break; $("#more").hidden = false; rest.append(f.e); }
+  if ($("#more").hidden) closeMore();
+  if (had && document.activeElement !== on) on.focus({preventScroll: true});
+}
+$("#more").onclick = () => { if (!rest.hidden) return closeMore(); if (!$("#search").hidden) closeSearch(); rest.hidden = false; $("#more").setAttribute("aria-expanded", "true"); };
+rest.addEventListener("click", e => { if (e.target.closest("#review,#add,#seek,#toggle")) closeMore(); });
+document.addEventListener("pointerdown", e => { if (!e.target.closest("#rest,#more")) closeMore(); }, true);
+const fitting = new ResizeObserver(fitBar); for (const e of [bar, ...["#note", "#back", "#send", "#toggle", "#pages", "#fit"].map($)]) if (e) fitting.observe(e);
 (async () => {
   pick("move");
   try {

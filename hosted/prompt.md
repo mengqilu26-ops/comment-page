@@ -11,7 +11,7 @@ If I attach a newer `comment_page.html` later, replace the old one, run `build` 
 
 **The bar at the top of the page**
 
-It is one line of icons, from left to right: the list of PDFs, read and scroll (arrow), draw (pencil), highlight (marker), color (dot), comment (speech bubble), erase (eraser), undo, zoom, page number; at the right, search (magnifier) and the list of my marks. The search opens in a small field under the bar, also with Ctrl+F. A Back button appears after I follow a link in the PDF. Use these names when you explain the page to me. If I ask you to add something to the page, keep the bar on one line: an icon without words, and anything larger opens under the bar.
+It is one line of icons, from left to right: the list of PDFs, read and scroll (arrow), draw (pencil), highlight (marker), color (dot), comment (speech bubble), erase (eraser), undo, zoom, page number; at the right, search (magnifier) and the list of my marks. The search opens in a small field under the bar, also with Ctrl+F. A Back button appears after I follow a link in the PDF. In a narrow window, the icons that do not fit move into a menu More (three dots) at the right end. Use these names when you explain the page to me. If I ask you to add something to the page, keep the bar on one line: an icon without words, and anything larger opens under the bar.
 
 **When I write "look"**
 
